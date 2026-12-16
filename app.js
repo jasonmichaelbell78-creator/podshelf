@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 39; // bumped on every release; must match version.json
+const APP_VERSION = 40; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -508,10 +508,9 @@ function filtered() {
 let lastItems = [];
 // Some radio shows cut their broadcasts into topic clips that only live on the station's own site.
 // Link out to them from those shows' episodes.
+// 92.9 ESPN's station page has a "Featured Clips" row with the newest clips from all its shows.
 const CLIP_PAGES = [
-  [/memphis_wmfsfm-the_gabe_kuhn_show/, 'https://www.audacy.com/stations/929espn/shows/the-gabe-kuhn-show-c3205'],
-  [/memphis_wmfsfm-giannotto_&_jeffrey/, 'https://www.audacy.com/stations/929espn/shows/jeffrey-wright-company-62343'],
-  [/memphis_wmfsfm-jason_&_john/, 'https://www.audacy.com/stations/929espn/shows/jj-show-d685f']
+  [/memphis_wmfsfm-(the_gabe_kuhn_show|giannotto_&_jeffrey|jason_&_john)/, 'https://www.audacy.com/stations/929espn']
 ];
 // Show a web page inside the app, full screen, with a way out to the real browser.
 function openWeb(url, title) {
@@ -644,7 +643,7 @@ function cardHtml(e) {
     <div class="card-body">
       <div class="card-main">
       <button class="card-title" data-act="play">${esc(e.title)}</button>
-      <div class="card-sub"><span>${esc(ch.title)}</span><span>·</span><span>${esc(ago(e.at))}</span>${e.dur ? `<span class="card-len">· ${fmtDur(e.dur)}</span>` : ''}${e.src === 'rss' ? `<span class="card-len">· ${e.kind === 'video' ? 'video' : 'audio'}</span>` : ''}${inProgress(e.id) && p.d ? `<span>· ${fmtDur(Math.max(0, p.d - p.t))} left</span>` : ''}${clipsUrl(e.ch) ? `<button type="button" class="clips-link" data-act="clips">· Clips</button>` : ''}</div>
+      <div class="card-sub"><span>${esc(ch.title)}</span><span>·</span><span>${esc(ago(e.at))}</span>${e.dur ? `<span class="card-len">· ${fmtDur(e.dur)}</span>` : ''}${e.src === 'rss' ? `<span class="card-len">· ${e.kind === 'video' ? 'video' : 'audio'}</span>` : ''}${inProgress(e.id) && p.d ? `<span>· ${fmtDur(Math.max(0, p.d - p.t))} left</span>` : ''}${clipsUrl(e.ch) ? `<a class="clips-link" href="${esc(browserUrl(clipsUrl(e.ch)))}" target="_blank" rel="noopener">· Clips ↗</a>` : ''}</div>
       ${e.desc ? `<p class="card-desc">${esc(e.desc)}</p>` : ''}
       </div>
       <div class="card-actions">
@@ -1437,7 +1436,6 @@ function bind() {
     const id = b.closest('[data-id]').dataset.id;
     if (b.dataset.act === 'play') play(id);
     if (b.dataset.act === 'short') openShorts(id);
-    if (b.dataset.act === 'clips') { const e = lib.episodes[id]; openWeb(clipsUrl(e.ch), (lib.channels[e.ch] || {}).title + ' clips'); }
     if (b.dataset.act === 'fav') { toggleFav(id); render(); updatePlayerButtons(); }
     if (b.dataset.act === 'save') { toggleSaved(id); render(); updatePlayerButtons(); }
     if (b.dataset.act === 'watched') { setWatched(id, !st.watched[id]); render(); updatePlayerButtons(); }
