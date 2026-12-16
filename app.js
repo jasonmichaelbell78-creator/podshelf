@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 36; // bumped on every release; must match version.json
+const APP_VERSION = 37; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -506,6 +506,22 @@ function filtered() {
 }
 
 let lastItems = [];
+// YouTube thumbnails: sharp versions where the picture is big. Not every video has the full-HD one,
+// so each image falls back step by step (maxres -> sd -> hq -> mq) if a size is missing.
+const YT_SIZES = ['maxresdefault', 'sddefault', 'hqdefault', 'mqdefault'];
+function ytThumbHtml(id) {
+  const big = settings.layout === 'big';
+  const first = big ? 0 : 2; // Large view starts at full HD; Grid starts at the 480px version
+  const u = n => `https://i.ytimg.com/vi/${encodeURIComponent(id)}/${YT_SIZES[n]}.jpg`;
+  return `<img loading="lazy" src="${u(first)}" data-yt="${esc(id)}" data-step="${first}" alt="" onerror="ytThumbFallback(this)" onload="ytThumbCheck(this)">`;
+}
+function ytThumbFallback(img) {
+  const n = Number(img.dataset.step) + 1;
+  if (n >= YT_SIZES.length) { img.classList.add('broken'); return; }
+  img.dataset.step = n; img.src = `https://i.ytimg.com/vi/${encodeURIComponent(img.dataset.yt)}/${YT_SIZES[n]}.jpg`;
+}
+// YouTube answers a missing full-HD size with a tiny 120px gray image instead of an error; treat that as missing.
+function ytThumbCheck(img) { if (img.naturalWidth && img.naturalWidth <= 120 && Number(img.dataset.step) < 3) ytThumbFallback(img); }
 function shortCardHtml(e) {
   const ch = lib.channels[e.ch] || { title: '' };
   return `<article class="short${st.watched[e.id] ? ' watched' : ''}" data-id="${esc(e.id)}">
@@ -596,7 +612,7 @@ function cardHtml(e) {
   const img = e.src === 'rss' ? (e.img || ch.thumb || '') : thumbUrl(e.id);
   return `<article class="card${w ? ' watched' : ''}" data-id="${esc(e.id)}">
     <button class="thumb" data-act="play" aria-label="Play ${esc(e.title)}">
-      ${img ? `<img loading="lazy" src="${esc(img)}" alt="" onerror="this.classList.add('broken')">` : ''}${durBadge}${kindBadge}
+      ${e.src === 'rss' ? (img ? `<img loading="lazy" src="${esc(img)}" alt="" onerror="this.classList.add('broken')">` : '') : ytThumbHtml(e.id)}${durBadge}${kindBadge}
       ${pct ? `<span class="bar"><i style="width:${pct}%"></i></span>` : ''}
     </button>
     <div class="card-body">
