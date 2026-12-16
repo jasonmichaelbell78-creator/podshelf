@@ -481,7 +481,9 @@ function filtered() {
     const isShort = e.src !== 'rss' && e.dur != null && e.dur > 0 && e.dur <= 180 && e.live !== 'live';
     if (ui.kind === 'shorts') { if (!isShort || !chOn) return false; }
     else if (!favTab && ui.kind !== 'all' && chOn && showType(e.ch) !== ui.kind) return false;
-    if (ui.kind !== 'shorts' && !(favTab && starred) && minLen && e.live !== 'live' && e.dur != null && e.dur < minLen) return false;
+    // Favorites has no Length filter: it leaves Shorts out (they have their own tab) unless you starred one.
+    if (favTab && !starred && isShort) return false;
+    if (ui.kind !== 'shorts' && !favTab && minLen && e.live !== 'live' && e.dur != null && e.dur < minLen) return false;
     if (now - e.at > maxAge) return false;
     const w = !!st.watched[e.id];
     if (ui.show === 'unwatched' && w) return false;
@@ -609,7 +611,7 @@ function cardHtml(e) {
 function render() {
   buildTypeGuess();
   document.querySelectorAll('#kindSeg button').forEach(b => b.classList.toggle('on', b.dataset.kind === ui.kind));
-  $('#fLen').closest('label').hidden = ui.kind === 'shorts'; // the Length filter doesn't apply to Shorts
+  $('#fLen').closest('label').hidden = ui.kind === 'shorts' || ui.kind === 'favorites'; // the Length filter doesn't apply to Shorts
   const hasLib = Object.keys(lib.episodes).length > 0;
   $('#setupCard').hidden = !!settings.clientId || DEMO;
   const items = filtered();
