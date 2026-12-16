@@ -67,7 +67,7 @@ class Library private constructor(private val ctx: Context) {
         val favShows = obj("favShows"); val twins = twins()
         val favUrls = visibleShows().map { it.url }.filter { u ->
             favShows.optJSONObject(Ids.feedChannel(u))?.optBoolean("on") == true ||
-                twins.entries.any { (tu, ch) -> tu == u && favShows.optJSONObject(ch)?.optBoolean("on") == true }
+                twins.entries.any { (tu, ch) -> tu == u && favShows.optJSONObject(ch.substringBefore("~"))?.optBoolean("on") == true }
         }.toSet()
         val fromShows = all().filter { it.feedUrl in favUrls && !isWatched(it.id) }.sortedByDescending { it.at }.take(60)
         return (starred + fromShows).distinctBy { it.id }.sortedByDescending { it.at }.take(100)

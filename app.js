@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 46; // bumped on every release; must match version.json
+const APP_VERSION = 47; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -572,6 +572,8 @@ function shortCardHtml(e) {
 // Podshelf Car can play it as audio. Found once, shared through Drive; misses are retried every 2 weeks.
 const normName = t => (t || '').toLowerCase().replace(/&amp;/g, '&').replace(/\b(the|podcast|show|official|channel|pod)\b/g, '').replace(/[^a-z0-9]+/g, '');
 const KNOWN_TWINS = [
+  ["bulwark", "https://audioboom.com/channels/5114286.rss"],
+  ["bulwarktakes", "https://audioboom.com/channels/5149464.rss"],
   ["3legaciesrecoveryrecordings", "https://recoveryrecordings615.podomatic.com/rss2.xml"],
   ["roycasagranda", "https://rss.buzzsprout.com/2532863.rss"],
   ["fear", "https://feeds.megaphone.fm/QCD3550222091"],
@@ -615,11 +617,13 @@ const KNOWN_TWINS = [
   ["royalinstitution", "https://feeds.acast.com/public/shows/69721f218c404bc523823d33"],
   ["riscience", "https://feeds.acast.com/public/shows/69721f218c404bc523823d33"],
 ];
+// A YouTube show that has a second podcast feed: both come into the car (stored as "<channel>~2").
+const KNOWN_EXTRA = [["bulwark", "https://audioboom.com/channels/5149464.rss", "Bulwark Takes"]];
 async function findAudioTwins() {
   if (DEMO) return;
   const now = Date.now();
   // v2 rules: retry earlier misses once
-  if ((lib.twinsVer || 1) < 4) { lib.twinsVer = 4; lib.twinsAt = 0; lib.twinMiss = {}; }
+  if ((lib.twinsVer || 1) < 5) { lib.twinsVer = 5; lib.twinsAt = 0; lib.twinMiss = {}; }
   if (now - (lib.twinsAt || 0) < 6 * 3600e3) return;
   lib.twinsAt = now; lib.twinMiss = lib.twinMiss || {};
   buildTypeGuess();
@@ -635,6 +639,11 @@ async function findAudioTwins() {
     if (!k) continue; const cur = st.audioTwins[c.id];
     if (cur && (cur.linked || cur.url === k[1])) continue;
     st.audioTwins[c.id] = { url: k[1], title: c.title, on: true, at: now, known: true };
+  }
+  for (const c of Object.values(lib.channels)) {
+    if (c.kind === 'rss') continue; const n = normName(c.title);
+    for (const [key, url, title] of KNOWN_EXTRA) if (n === key && (!st.audioTwins[c.id + '~2'] || st.audioTwins[c.id + '~2'].url !== url))
+      st.audioTwins[c.id + '~2'] = { url, title, on: true, at: now, known: true };
   }
   // Every YouTube show you follow (podcast-type first); any that also publish a podcast feed come into the car.
   const want = Object.values(lib.channels).filter(c => c.kind !== 'rss' && c.subscribed !== false && c.included !== false
