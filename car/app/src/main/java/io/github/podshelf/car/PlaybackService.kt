@@ -120,9 +120,16 @@ class PlaybackService : MediaLibraryService() {
             .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST)
             .setArtworkUri(s.image.takeIf { it.isNotEmpty() }?.let { Uri.parse(it) }).build()).build()
 
+    private fun ago(at: Long): String {
+        val m = (System.currentTimeMillis() - at) / 60000
+        return when { m < 60 -> "${maxOf(m, 1)}m ago"; m < 1440 -> "${m / 60}h ago"; m < 1440 * 14 -> "${m / 1440}d ago"
+            else -> java.text.SimpleDateFormat("MMM d", java.util.Locale.US).format(java.util.Date(at)) }
+    }
+
     private fun epItem(list: String, e: Episode, withUri: Boolean = false): MediaItem {
         val sub = buildString {
             append(e.showTitle)
+            if (e.at > 0) append(" · ").append(ago(e.at))
             lib.progress(e.id)?.let { (t, d) -> if (t > 30 && !lib.isWatched(e.id) && d > 0) append(" · ${(d - t) / 60} min left") }
             if (lib.isFav(e.id)) append(" · ★")
         }

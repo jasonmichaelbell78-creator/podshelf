@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 48; // bumped on every release; must match version.json
+const APP_VERSION = 49; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -572,6 +572,8 @@ function shortCardHtml(e) {
 // Podshelf Car can play it as audio. Found once, shared through Drive; misses are retried every 2 weeks.
 const normName = t => (t || '').toLowerCase().replace(/&amp;/g, '&').replace(/\b(the|podcast|show|official|channel|pod)\b/g, '').replace(/[^a-z0-9]+/g, '');
 const KNOWN_TWINS = [
+  ["meidastouch", "https://rss.amperwave.net/v2/feed/audacynetwork/16aa3c6bf526fae9db63070c73cad09f"],
+  ["ivehadit", "https://feeds.megaphone.fm/QCD4689752698"],
   ["bulwark", "https://audioboom.com/channels/5114286.rss"],
   ["bulwarktakes", "https://audioboom.com/channels/5149464.rss"],
   ["3legaciesrecoveryrecordings", "https://recoveryrecordings615.podomatic.com/rss2.xml"],
@@ -623,7 +625,7 @@ async function findAudioTwins() {
   if (DEMO) return;
   const now = Date.now();
   // v2 rules: retry earlier misses once
-  if ((lib.twinsVer || 1) < 5) { lib.twinsVer = 5; lib.twinsAt = 0; lib.twinMiss = {}; }
+  if ((lib.twinsVer || 1) < 6) { lib.twinsVer = 6; lib.twinsAt = 0; lib.twinMiss = {}; }
   if (now - (lib.twinsAt || 0) < 6 * 3600e3) return;
   lib.twinsAt = now; lib.twinMiss = lib.twinMiss || {};
   buildTypeGuess();

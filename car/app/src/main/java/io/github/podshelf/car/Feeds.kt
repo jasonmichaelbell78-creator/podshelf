@@ -125,6 +125,8 @@ object Feeds {
                             eps.add(Episode(Ids.episode(url, g), url, "", title.ifEmpty { "Untitled episode" }, parseDate(pub), parseDuration(dur), play, itemImg))
                         }
                         itemDepth = -1
+                        // some feeds are huge (MeidasTouch is 30 MB); the newest are at the top, so stop early
+                        if (eps.size >= 200) break
                     }
                     depth--
                 }

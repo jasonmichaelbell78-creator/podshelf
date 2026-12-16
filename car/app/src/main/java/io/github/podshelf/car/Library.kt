@@ -60,7 +60,7 @@ class Library private constructor(private val ctx: Context) {
             val m = meta.optJSONObject(id) ?: continue
             if (m.optString("src") == "rss") continue
             val ch = m.optString("ch"); if (ch.isEmpty()) continue
-            val urls = twins.filter { it.value.substringBefore("~") == ch }.keys
+            val urls = twinsAll().filter { (_, chs) -> chs.any { it.substringBefore("~") == ch } }.keys
             if (urls.isEmpty()) continue
             val eps = shows.filter { it.url in urls }.flatMap { it.episodes }
             match(m.optString("title"), m.optLong("at"), m.optInt("dur"), eps)?.let { out[it.id] = id }
@@ -92,8 +92,8 @@ class Library private constructor(private val ctx: Context) {
         // a feed you follow directly is governed by its own switch only
         if (obj("feeds").optJSONObject(url)?.optBoolean("on") == true) return true
         // the audio version of a YouTube show follows that show's switch in Podshelf
-        val yt = twins()[url] ?: return true
-        return prefs.optJSONObject(yt.substringBefore("~"))?.optBoolean("on", true) ?: true
+        val chs = twinsAll()[url] ?: return true
+        return chs.any { prefs.optJSONObject(it.substringBefore("~"))?.optBoolean("on", true) ?: true }
     }
     private fun visibleShows() = shows.filter { showOn(it.url) }
     fun all(): List<Episode> = visibleShows().flatMap { it.episodes }
@@ -111,7 +111,7 @@ class Library private constructor(private val ctx: Context) {
         val favShows = obj("favShows"); val twins = twins()
         val favUrls = visibleShows().map { it.url }.filter { u ->
             favShows.optJSONObject(Ids.feedChannel(u))?.optBoolean("on") == true ||
-                twins.entries.any { (tu, ch) -> tu == u && favShows.optJSONObject(ch.substringBefore("~"))?.optBoolean("on") == true }
+                (twinsAll()[u] ?: emptyList()).any { ch -> favShows.optJSONObject(ch.substringBefore("~"))?.optBoolean("on") == true }
         }.toSet()
         val fromShows = all().filter { it.feedUrl in favUrls && !isWatched(it.id) }.sortedByDescending { it.at }.take(60)
         return (starred + fromShows).distinctBy { it.id }.sortedByDescending { it.at }.take(100)
@@ -131,6 +131,13 @@ class Library private constructor(private val ctx: Context) {
         return Episode(id, "", m.optString("chTitle"), m.optString("title"), m.optLong("at"), m.optInt("dur"), m.optString("media"), m.optString("img"))
     }
     /** Audio feeds the web app found for YouTube shows: feed url -> YouTube channel id. */
+    /** Same, but every YouTube show that shares a feed (a channel and a playlist from it can both point at one feed). */
+    private fun twinsAll(): Map<String, List<String>> {
+        val t = state.optJSONObject("audioTwins") ?: return emptyMap()
+        val out = HashMap<String, MutableList<String>>()
+        for (ch in t.keys()) { val v = t.optJSONObject(ch) ?: continue; if (v.optBoolean("on", true)) out.getOrPut(v.getString("url")) { mutableListOf() }.add(ch) }
+        return out
+    }
     private fun twins(): Map<String, String> {
         val t = state.optJSONObject("audioTwins") ?: return emptyMap()
         val out = HashMap<String, String>()
