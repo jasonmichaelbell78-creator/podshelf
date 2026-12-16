@@ -26,7 +26,7 @@ if ((settings.v || 1) < 2) { if (settings.perChannel === 15) settings.perChannel
 if (!settings.clientId) settings.clientId = DEFAULT_CLIENT_ID;
 let lib = Object.assign({ channels: {}, episodes: {}, lastSync: 0, quotaDay: '', quotaUsed: 0 }, store.get('lib', {}));
 // watched/saved hold "turned on" times; unwatched/unsaved hold "turned off" times, so devices can merge correctly.
-let st = Object.assign({ watched: {}, saved: {}, unwatched: {}, unsaved: {}, progress: {}, hiddenRec: {}, showPrefs: {}, savedMeta: {}, feeds: {} }, store.get('state', {}));
+let st = Object.assign({ watched: {}, saved: {}, unwatched: {}, unsaved: {}, progress: {}, hiddenRec: {}, showPrefs: {}, savedMeta: {}, feeds: {}, follows: {} }, store.get('state', {}));
 let recs = store.get('recs', { items: [], at: 0 });
 let auth = store.get('auth', { token: null, exp: 0 });
 const ui = Object.assign({ q: '', show: 'all', channel: '', len: 'noshorts', posted: 'all', sort: 'new' }, store.get('ui', {}));
@@ -152,7 +152,7 @@ async function driveFetch(url, opts = {}) {
 function cloudPayload() {
   const savedMeta = {};
   for (const id in st.saved) { const e = lib.episodes[id] || st.savedMeta[id]; if (e) savedMeta[id] = { id: e.id, ch: e.ch, chTitle: e.chTitle || (lib.channels[e.ch] && lib.channels[e.ch].title) || '', title: e.title, at: e.at, dur: e.dur, live: e.live || '' }; }
-  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, feeds: st.feeds, savedMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0 };
+  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, feeds: st.feeds, follows: st.follows, savedMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0 };
 }
 
 // Merge another device's state into ours: for each item, the most recent change wins.
@@ -171,7 +171,8 @@ function mergeState(c) {
   for (const [id, t] of Object.entries(c.hiddenRec || {})) if (!st.hiddenRec[id]) st.hiddenRec[id] = t;
   for (const [id, p] of Object.entries(c.showPrefs || {})) if (!st.showPrefs[id] || later(p.at, st.showPrefs[id].at)) st.showPrefs[id] = p;
   for (const [u, f] of Object.entries(c.feeds || {})) if (!st.feeds[u] || later(f.at, st.feeds[u].at)) st.feeds[u] = f;
-  ensureFeedChannels();
+  for (const [u, f] of Object.entries(c.follows || {})) if (!st.follows[u] || later(f.at, st.follows[u].at)) st.follows[u] = f;
+  ensureFeedChannels(); ensureFollowChannels();
   for (const [id, p] of Object.entries(st.showPrefs)) if (lib.channels[id]) lib.channels[id].included = p.on;
   for (const [id, m] of Object.entries(c.savedMeta || {})) {
     st.savedMeta[id] = m;
@@ -265,44 +266,23 @@ async function sync() {
       const pref = st.showPrefs[s.id];
       lib.channels[s.id] = { ...s, included: pref ? pref.on : (prev ? prev.included !== false : true), subscribed: true };
     }
-    for (const id in lib.channels) if (!subIds.has(id) && lib.channels[id].kind !== 'rss') lib.channels[id].subscribed = false;
+    for (const id in lib.channels) if (!subIds.has(id) && !lib.channels[id].kind) lib.channels[id].subscribed = false;
+    ensureFollowChannels();
 
-    // 2. Latest uploads for each included show (each channel's uploads playlist is "UU" + the rest of its ID)
-    const ids = subs.filter(s => lib.channels[s.id].included !== false).map(s => s.id);
+    // 2. Latest uploads for each included show (a channel's uploads playlist is "UU" + the rest of its ID),
+    //    plus playlists and channels you follow in the app without subscribing
+    const jobs = subs.filter(s => lib.channels[s.id].included !== false).map(s => ({ cid: s.id, pl: 'UU' + s.id.slice(2) }))
+      .concat(Object.values(lib.channels).filter(c => c.kind === 'yt' && c.subscribed !== false && c.included !== false).map(c => ({ cid: c.id, pl: c.playlistId })));
+    const ids = jobs;
     const needDetails = []; let done = 0;
-    await pool(ids, 6, async cid => {
-      try {
-        const j = await api('playlistItems', { part: 'snippet,contentDetails', playlistId: 'UU' + cid.slice(2), maxResults: settings.perChannel });
-        for (const it of j.items || []) {
-          const vid = it.contentDetails && it.contentDetails.videoId; const sn = it.snippet;
-          if (!vid || sn.title === 'Private video' || sn.title === 'Deleted video') continue;
-          const ex = lib.episodes[vid];
-          lib.episodes[vid] = {
-            id: vid, ch: cid, title: sn.title,
-            desc: (sn.description || '').slice(0, 120),
-            at: Date.parse(it.contentDetails.videoPublishedAt || sn.publishedAt) || Date.now(),
-            dur: ex ? ex.dur : null, live: ex ? ex.live : ''
-          };
-          if (!ex || ex.dur == null || ex.live === 'upcoming' || ex.live === 'live') needDetails.push(vid);
-        }
-      } catch (e) { if (e.status !== 404) throw e; }
-      setStatus(`Checking shows… ${++done}/${ids.length}`);
+    await pool(jobs, 6, async job => {
+      try { needDetails.push(...await fetchPlaylist(job.pl, job.cid)); }
+      catch (e) { if (e.status !== 404) throw e; }
+      setStatus(`Checking shows… ${++done}/${jobs.length}`);
     });
 
     // 3. Lengths and live/upcoming status for new episodes (50 per call)
-    for (let i = 0; i < needDetails.length; i += 50) {
-      const chunk = needDetails.slice(i, i + 50);
-      const j = await api('videos', { part: 'contentDetails,snippet', id: chunk.join(','), maxResults: 50 });
-      const got = new Set();
-      for (const v of j.items || []) {
-        got.add(v.id);
-        const e = lib.episodes[v.id]; if (!e) continue;
-        e.dur = parseDur(v.contentDetails.duration);
-        e.live = v.snippet.liveBroadcastContent === 'none' ? '' : v.snippet.liveBroadcastContent;
-      }
-      for (const id of chunk) if (!got.has(id) && !st.saved[id]) delete lib.episodes[id];
-      setStatus(`Getting episode lengths… ${Math.min(i + 50, needDetails.length)}/${needDetails.length}`);
-    }
+    await fetchDetails(needDetails, true);
 
     setStatus('Checking podcast feeds…');
     await refreshFeeds(true);
@@ -319,6 +299,98 @@ async function sync() {
   } finally {
     syncing = false; $('#syncBtn').disabled = false;
   }
+}
+
+// Pull the newest items of a YouTube playlist into the library under channel id cid.
+async function fetchPlaylist(playlistId, cid) {
+  const j = await api('playlistItems', { part: 'snippet,contentDetails', playlistId, maxResults: settings.perChannel });
+  const need = [];
+  const followed = cid.startsWith('yt:');
+  for (const it of j.items || []) {
+    const vid = it.contentDetails && it.contentDetails.videoId; const sn = it.snippet;
+    if (!vid || sn.title === 'Private video' || sn.title === 'Deleted video') continue;
+    const ex = lib.episodes[vid];
+    // A followed playlist is more specific than the whole channel, so it keeps the episode.
+    const ch = ex && !followed && String(ex.ch).startsWith('yt:') && lib.channels[ex.ch] && lib.channels[ex.ch].subscribed !== false ? ex.ch : cid;
+    lib.episodes[vid] = {
+      id: vid, ch, title: sn.title,
+      desc: (sn.description || '').slice(0, 120),
+      at: Date.parse(it.contentDetails.videoPublishedAt || sn.publishedAt) || Date.now(),
+      dur: ex ? ex.dur : null, live: ex ? ex.live : ''
+    };
+    if (!ex || ex.dur == null || ex.live === 'upcoming' || ex.live === 'live') need.push(vid);
+  }
+  return need;
+}
+async function fetchDetails(ids, showStatus) {
+  for (let i = 0; i < ids.length; i += 50) {
+    const chunk = ids.slice(i, i + 50);
+    const j = await api('videos', { part: 'contentDetails,snippet', id: chunk.join(','), maxResults: 50 });
+    const got = new Set();
+    for (const v of j.items || []) {
+      got.add(v.id);
+      const e = lib.episodes[v.id]; if (!e) continue;
+      e.dur = parseDur(v.contentDetails.duration);
+      e.live = v.snippet.liveBroadcastContent === 'none' ? '' : v.snippet.liveBroadcastContent;
+    }
+    for (const id of chunk) if (!got.has(id) && !st.saved[id]) delete lib.episodes[id];
+    if (showStatus) setStatus(`Getting episode lengths… ${Math.min(i + 50, ids.length)}/${ids.length}`);
+  }
+}
+
+/* ---------- YouTube follows (a playlist or channel, without subscribing) ---------- */
+// st.follows (synced across devices): playlistId -> { on, at, title, owner }. Channel id is yt:<playlistId>.
+function ensureFollowChannels() {
+  for (const [pl, f] of Object.entries(st.follows)) {
+    const id = 'yt:' + pl, ch = lib.channels[id];
+    if (f.on) {
+      const pref = st.showPrefs[id];
+      lib.channels[id] = { id, kind: 'yt', playlistId: pl, title: f.title || pl, owner: f.owner || '', thumb: f.thumb || (ch && ch.thumb) || '', included: pref ? pref.on : (ch ? ch.included !== false : true), subscribed: true };
+    } else if (ch) ch.subscribed = false;
+  }
+}
+// Read a YouTube link: a playlist (list=), a channel (@handle, /channel/UC…), or a single video's channel.
+async function resolveYouTubeLink(link) {
+  const u = new URL(link.startsWith('http') ? link : 'https://' + link);
+  const list = u.searchParams.get('list');
+  if (list && !/^(WL|LL|RD)/.test(list)) {
+    const j = await api('playlists', { part: 'snippet,contentDetails', id: list });
+    const p = (j.items || [])[0]; if (!p) throw new Error('That playlist is private or does not exist.');
+    return { playlists: [{ id: p.id, title: p.snippet.title, owner: p.snippet.channelTitle, count: p.contentDetails.itemCount, thumb: thumbOf(p.snippet) }] };
+  }
+  let chId = '';
+  const m = /\/channel\/(UC[\w-]{22})/.exec(u.pathname);
+  const h = /\/(@[\w.-]+)/.exec(u.pathname);
+  if (m) chId = m[1];
+  else if (h) { const j = await api('channels', { part: 'id', forHandle: h[1] }); chId = j.items && j.items[0] && j.items[0].id; }
+  if (!chId) throw new Error('Paste a YouTube playlist link or a channel link (like youtube.com/@name).');
+  const cj = await api('channels', { part: 'snippet,contentDetails', id: chId });
+  const ch = (cj.items || [])[0]; if (!ch) throw new Error('Could not find that channel.');
+  const playlists = [{ id: 'UU' + chId.slice(2), title: 'All uploads', owner: ch.snippet.title, whole: true, thumb: thumbOf(ch.snippet) }];
+  let pt = '', n = 0;
+  do {
+    const p = await api('playlists', { part: 'snippet,contentDetails', channelId: chId, maxResults: 50, pageToken: pt });
+    for (const it of p.items || []) playlists.push({ id: it.id, title: it.snippet.title, owner: ch.snippet.title, count: it.contentDetails.itemCount, thumb: thumbOf(it.snippet) });
+    pt = p.nextPageToken || ''; n++;
+  } while (pt && n < 6);
+  return { channel: ch.snippet.title, subscribed: !!(lib.channels[chId] && lib.channels[chId].subscribed !== false), playlists };
+}
+function thumbOf(sn) { const t = sn.thumbnails || {}; return (t.default || t.medium || {}).url || ''; }
+// Verify, then follow: the playlist must exist and have videos.
+async function followPlaylist(p) {
+  if (st.follows[p.id] && st.follows[p.id].on) return { already: true };
+  const need = await fetchPlaylist(p.id, 'yt:' + p.id).catch(e => { throw new Error(e.status === 404 ? 'That playlist is private or empty.' : e.message); });
+  const title = p.whole ? p.owner : p.title;
+  st.follows[p.id] = { on: true, at: Date.now(), title, owner: p.owner || '', thumb: p.thumb || '' };
+  ensureFollowChannels();
+  await fetchDetails(need, false);
+  markDupes(); saveState(); saveLib(); fillChannelFilter(); render();
+  return { added: true, title };
+}
+function unfollowPlaylist(pl) {
+  st.follows[pl] = { ...(st.follows[pl] || {}), on: false, at: Date.now() };
+  const ch = lib.channels['yt:' + pl]; if (ch) ch.subscribed = false;
+  saveState(); prune(); saveLib(); fillChannelFilter(); render();
 }
 
 function prune() {
@@ -855,8 +927,8 @@ function renderShows() {
   $('#showsList').innerHTML = chans.length ? chans.map(c => `<label class="show-row">
       <input type="checkbox" data-ch="${esc(c.id)}" ${c.included !== false ? 'checked' : ''}>
       ${c.thumb ? `<img src="${esc(c.thumb)}" alt="" loading="lazy">` : '<img alt="">'}
-      <span class="show-name">${esc(c.title)}${c.kind === 'rss' ? ' <em class="tag">Feed</em>' : ''}${c.error ? `<br><small class="err">${esc(c.error)}</small>` : ''}</span>
-      <small>${counts[c.id] || 0}</small>${c.kind === 'rss' ? `<button type="button" class="x" data-remove="${esc(c.url)}" aria-label="Remove ${esc(c.title)}">×</button>` : ''}</label>`).join('')
+      <span class="show-name">${esc(c.title)}${c.kind === 'rss' ? ' <em class="tag">Feed</em>' : c.kind === 'yt' ? ` <em class="tag">Playlist</em><br><small>${esc(c.owner || '')}</small>` : ''}${c.error ? `<br><small class="err">${esc(c.error)}</small>` : ''}</span>
+      <small>${counts[c.id] || 0}</small>${c.kind === 'rss' ? `<button type="button" class="x" data-remove="${esc(c.url)}" aria-label="Remove ${esc(c.title)}">×</button>` : c.kind === 'yt' ? `<button type="button" class="x" data-unfollow="${esc(c.playlistId)}" aria-label="Remove ${esc(c.title)}">×</button>` : ''}</label>`).join('')
     : `<p class="muted" style="padding:12px">${Object.keys(lib.channels).length ? 'No shows match.' : 'Sync to load your YouTube subscriptions, or add a podcast above.'}</p>`;
 }
 let showsChanged = false;
@@ -970,6 +1042,16 @@ function bind() {
         if (!f) throw new Error('Could not find a feed for that Apple Podcasts link.');
         return addOne(f);
       }
+      if (/(^|\/\/|\.)(youtube\.com|youtu\.be)\//i.test(v)) {
+        const r = await resolveYouTubeLink(v);
+        addResults.innerHTML = (r.channel ? `<p class="muted">${esc(r.channel)}: follow the whole channel, or just the shows you want.${r.subscribed ? ' You are subscribed to this channel on YouTube; unsubscribe there if you only want certain shows.' : ''}</p>` : '') +
+          r.playlists.map(pl => `<div class="add-row">
+            ${pl.thumb ? `<img src="${esc(pl.thumb)}" alt="">` : '<img alt="">'}
+            <span><b>${esc(pl.title)}</b><br><small>${esc(pl.owner || '')}${pl.count != null ? ` · ${pl.count} videos` : ''}</small></span>
+            ${st.follows[pl.id] && st.follows[pl.id].on ? '<em class="tag">Added</em>' : `<button type="button" class="btn small" data-follow='${esc(JSON.stringify(pl))}'>Add</button>`}
+          </div>`).join('');
+        return;
+      }
       if (/^https?:\/\//i.test(v)) return addOne({ url: v });
       const res = await searchPodcasts(v);
       addResults.innerHTML = res.length ? res.map(r => `<div class="add-row">
@@ -982,6 +1064,13 @@ function bind() {
   $('#addFind').addEventListener('click', doFind);
   $('#addQ').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); doFind(); } });
   addResults.addEventListener('click', async ev => {
+    const fb = ev.target.closest('[data-follow]');
+    if (fb) {
+      fb.disabled = true; fb.textContent = 'Checking…';
+      try { const r = await followPlaylist(JSON.parse(fb.dataset.follow)); fb.outerHTML = '<em class="tag">Added</em>'; if (r.added) renderShows(); }
+      catch (e) { fb.outerHTML = `<small class="err">Not added: ${esc(e.message || e)}</small>`; }
+      return;
+    }
     const b = ev.target.closest('[data-add]'); if (!b) return;
     b.disabled = true; b.textContent = 'Checking…';
     const r = await addAndLoad([{ url: b.dataset.add, title: b.dataset.title }]);
@@ -1002,6 +1091,8 @@ function bind() {
     ev.target.value = '';
   });
   $('#showsList').addEventListener('click', ev => {
+    const u = ev.target.closest('[data-unfollow]');
+    if (u) { ev.preventDefault(); unfollowPlaylist(u.dataset.unfollow); renderShows(); toast('Removed.'); return; }
     const b = ev.target.closest('[data-remove]'); if (!b) return;
     ev.preventDefault();
     removeFeed(b.dataset.remove); renderShows(); toast('Podcast removed.');
@@ -1061,6 +1152,7 @@ function loadDemo() {
 /* ---------- Start ---------- */
 if (DEMO) loadDemo();
 ensureFeedChannels();
+ensureFollowChannels();
 bind();
 fillChannelFilter();
 render();
