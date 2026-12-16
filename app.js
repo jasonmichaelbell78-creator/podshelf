@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 45; // bumped on every release; must match version.json
+const APP_VERSION = 46; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -571,11 +571,55 @@ function shortCardHtml(e) {
 // For YouTube shows you've marked as podcasts, find the same show's podcast feed (Apple's free directory) so
 // Podshelf Car can play it as audio. Found once, shared through Drive; misses are retried every 2 weeks.
 const normName = t => (t || '').toLowerCase().replace(/&amp;/g, '&').replace(/\b(the|podcast|show|official|channel|pod)\b/g, '').replace(/[^a-z0-9]+/g, '');
+const KNOWN_TWINS = [
+  ["3legaciesrecoveryrecordings", "https://recoveryrecordings615.podomatic.com/rss2.xml"],
+  ["roycasagranda", "https://rss.buzzsprout.com/2532863.rss"],
+  ["fear", "https://feeds.megaphone.fm/QCD3550222091"],
+  ["friendskeepsecrets", "https://www.omnycontent.com/d/playlist/685222fd-cb27-439e-9d8d-b42f0031c93c/9fd3cb4c-1728-4f0c-bd5a-b4340164edb4/686e1d40-cd99-4724-9c10-b4340164edcc/podcast.rss"],
+  ["garyseconomics", "https://anchor.fm/s/fad5d8ec/podcast/rss"],
+  ["goodhang", "https://feeds.megaphone.fm/good-hang-with-amy-poehler"],
+  ["howiai", "https://anchor.fm/s/1035b1568/podcast/rss"],
+  ["justhuman", "https://api.substack.com/feed/podcast/96127.rss"],
+  ["matthewcox", "https://feeds.megaphone.fm/RHAPSODYVOICES9767353659"],
+  ["mindthegame", "https://rss.art19.com/mind-the-game"],
+  ["onwithkaraswisher", "https://feeds.megaphone.fm/VMP1684715893"],
+  ["karaswisher", "https://feeds.megaphone.fm/VMP1684715893"],
+  ["pivot", "https://feeds.megaphone.fm/pivot"],
+  ["saveamerica", "https://audioboom.com/channels/5166624.rss"],
+  ["ragingmoderates", "https://feeds.megaphone.fm/VMP7229898872"],
+  ["scammerpayback", "https://anchor.fm/s/103582d44/podcast/rss"],
+  ["startalk", "https://feeds.simplecast.com/4T39_jAj"],
+  ["tetragrammaton", "https://feeds.megaphone.fm/tetragrammaton"],
+  ["daily", "https://feeds.megaphone.fm/QCD2422844292"],
+  ["dailyearsedition", "https://feeds.megaphone.fm/QCD2422844292"],
+  ["diaryofaceo", "https://rss2.flightcast.com/xmsftuzjjykcmqwolaqn6mdn"],
+  ["ezraklein", "https://feeds.simplecast.com/kEKXbjuJ"],
+  ["jonstewart", "https://feeds.megaphone.fm/BVLLC2163264914"],
+  ["whyfiles", "https://feeds.megaphone.fm/QCD2348265349"],
+  ["zeteo", "https://rss.libsyn.com/shows/606295/destinations/5279730.xml"],
+  ["mehdihasan", "https://rss.libsyn.com/shows/606295/destinations/5279730.xml"],
+  ["aaronparnas", "https://rss.amperwave.net/v2/feed/audacynetwork/419b3f1f9c1da2d7eba34e445595e9dc"],
+  ["parnasperspective", "https://rss.amperwave.net/v2/feed/audacynetwork/419b3f1f9c1da2d7eba34e445595e9dc"],
+  ["behindheadlines", "https://dmheadlines.libsyn.com/rss"],
+  ["briantylercohen", "https://rss.art19.com/no-lie"],
+  ["clubshayshay", "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/817afed1-6d6f-4567-815b-b06c00f6ca9b/4c89ab15-4df5-4d00-829a-b06c00f6caeb/podcast.rss"],
+  ["coolworlds", "https://feed.podbean.com/coolworldslab/feed.xml"],
+  ["garyparrish", "https://www.spreaker.com/show/5829714/episodes/feed"],
+  ["lockedongrizzlies", "https://rss.pdrl.fm/c42961/feeds.simplecast.com/8F6g_qb5"],
+  ["kyliekelce", "https://feeds.megaphone.fm/BSN1511786771"],
+  ["starwarsexplained", "https://feeds.megaphone.fm/SBP1768354909"],
+  ["chucktodd", "https://rss.pdrl.fm/1f200e/www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/c749d540-b5b7-42b1-a855-b33100f844fa/8e017e60-9c2d-418d-97bb-b33100f84504/podcast.rss"],
+  ["liuniverse", "https://feed.podbean.com/theliuniverse/feed.xml"],
+  ["supermassive", "https://feeds.acast.com/public/shows/67af33c006ec54e1d2363808"],
+  ["chrisvernon", "https://www.spreaker.com/show/5717749/episodes/feed"],
+  ["royalinstitution", "https://feeds.acast.com/public/shows/69721f218c404bc523823d33"],
+  ["riscience", "https://feeds.acast.com/public/shows/69721f218c404bc523823d33"],
+];
 async function findAudioTwins() {
   if (DEMO) return;
   const now = Date.now();
   // v2 rules: retry earlier misses once
-  if ((lib.twinsVer || 1) < 3) { lib.twinsVer = 3; lib.twinsAt = 0; lib.twinMiss = {}; }
+  if ((lib.twinsVer || 1) < 4) { lib.twinsVer = 4; lib.twinsAt = 0; lib.twinMiss = {}; }
   if (now - (lib.twinsAt || 0) < 6 * 3600e3) return;
   lib.twinsAt = now; lib.twinMiss = lib.twinMiss || {};
   buildTypeGuess();
@@ -583,6 +627,14 @@ async function findAudioTwins() {
   for (const [feedCh, ytCh] of Object.entries(lib.feedLinks || {})) {
     const fc = lib.channels[feedCh]; if (!fc || !fc.url) continue;
     if (!st.audioTwins[ytCh] || st.audioTwins[ytCh].url !== fc.url) st.audioTwins[ytCh] = { url: fc.url, title: (lib.channels[ytCh] || {}).title || fc.title, on: true, at: now, linked: true };
+  }
+  // Hand-checked pairs (YouTube name -> its podcast feed), compared and verified Dec 2026.
+  for (const c of Object.values(lib.channels)) {
+    if (c.kind === 'rss') continue;
+    const n = normName(c.title); const k = KNOWN_TWINS.find(([key]) => n === key || (key.length >= 8 && n.includes(key)));
+    if (!k) continue; const cur = st.audioTwins[c.id];
+    if (cur && (cur.linked || cur.url === k[1])) continue;
+    st.audioTwins[c.id] = { url: k[1], title: c.title, on: true, at: now, known: true };
   }
   // Every YouTube show you follow (podcast-type first); any that also publish a podcast feed come into the car.
   const want = Object.values(lib.channels).filter(c => c.kind !== 'rss' && c.subscribed !== false && c.included !== false
