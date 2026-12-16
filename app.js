@@ -716,14 +716,16 @@ function markDupes() {
     return null;
   };
   // Pass 1: match by title. Also learn which YouTube channel goes with which feed.
+  // Lengths must agree when both are known, so a 6-minute clip never stands in for a 50-minute episode.
+  const lenOk = (a, b) => !a || !b || Math.abs(a - b) <= Math.max(180, Math.max(a, b) * 0.15);
   const links = {};
   for (const e of feedEps) {
-    const m = inWindow(e.at, win, y => sameEpisode(e.title, y.title));
+    const m = inWindow(e.at, win, y => lenOk(e.dur, y.dur) && sameEpisode(e.title, y.title));
     e.dup = m ? m.id : '';
     if (m) { const k = e.ch + '>' + m.ch; links[k] = (links[k] || 0) + 1; }
   }
   const linked = {};
-  for (const [k, n] of Object.entries(links)) { const [f, y] = k.split('>'); if (!linked[f] || n > linked[f].n) linked[f] = { y, n }; }
+  for (const [k, n] of Object.entries(links)) { const [f, y] = k.split('>'); if (n >= 2 && (!linked[f] || n > linked[f].n)) linked[f] = { y, n }; }
   // Pass 2: for a feed linked to a YouTube channel, a full-length upload within a day of similar length is the same episode,
   // even when the two titles were written differently.
   const used = new Set(feedEps.filter(e => e.dup).map(e => e.dup));
