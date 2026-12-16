@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 53; // bumped on every release; must match version.json
+const APP_VERSION = 54; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -474,6 +474,13 @@ function setShowType(id, type) {
 
 function filtered() {
   if (ui.kind === 'discover') return discoverFeed();
+  // In progress: anything you started (here or in the car) and haven't finished, most recently played first.
+  if (ui.kind === 'progress') {
+    const q = ui.q.trim().toLowerCase();
+    return Object.values(lib.episodes).filter(e => inProgress(e.id) && !e.dup && (!ui.channel || e.ch === ui.channel)
+      && (!q || e.title.toLowerCase().includes(q) || ((lib.channels[e.ch] || {}).title || '').toLowerCase().includes(q)))
+      .sort((a, b) => (st.progress[b.id].at || 0) - (st.progress[a.id].at || 0));
+  }
   const q = ui.q.trim().toLowerCase();
   const minLen = LEN_MIN[ui.len] || 0;
   const maxAge = ui.posted === 'all' ? Infinity : Number(ui.posted) * 864e5;
@@ -925,7 +932,9 @@ function render() {
   document.querySelectorAll('#kindSeg button').forEach(b => b.classList.toggle('on', b.dataset.kind === ui.kind));
   const shortsLike = ui.kind === 'shorts' || ui.kind === 'discover';
   $('#toolbar').classList.toggle('disc-mode', ui.kind === 'discover');
-  $('#fLen').closest('label').hidden = shortsLike || ui.kind === 'favorites'; // the Length filter doesn't apply to Shorts
+  const progTab = ui.kind === 'progress';
+  $('#fLen').closest('label').hidden = shortsLike || ui.kind === 'favorites' || progTab;
+  for (const id of ['#fShow', '#fPosted', '#fSort']) $(id).closest('label').hidden = progTab; // In progress is always most recent first // the Length filter doesn't apply to Shorts
   const hasLib = Object.keys(lib.episodes).length > 0;
   $('#setupCard').hidden = !!settings.clientId || DEMO;
   const items = filtered();
@@ -942,7 +951,7 @@ function render() {
     list.innerHTML = `<div class="empty"><b>Discover is warming up</b>${tokenValid() ? 'Looking for Shorts you might like…' : 'Tap Sync to sign in, then come back here.'}</div>`;
     return;
   }
-  if (!items.length && ui.kind !== 'favorites') {
+  if (!items.length && ui.kind !== 'favorites' && ui.kind !== 'progress') {
     list.innerHTML = `<div class="empty"><b>Nothing matches</b>Try a different filter or search.</div>`;
     return;
   }
@@ -970,6 +979,9 @@ function render() {
   $('#layoutSeg').hidden = shortsLike;
   list.classList.toggle('list-view', !shortsLike && settings.layout === 'list');
   list.classList.toggle('big-view', !shortsLike && settings.layout === 'big');
+  if (progTab && !items.length) {
+    html = `<div class="empty"><b>Nothing in progress</b>Episodes you start and don't finish show up here, newest first.</div>`;
+  }
   if (ui.kind === 'favorites' && !items.length) {
     html = `<div class="empty"><b>Nothing in Favorites yet</b>Star whole shows in Shows, or tap ☆ on any episode, video or Short.</div>`;
   }
@@ -983,6 +995,7 @@ function creatorFits(c) {
   if (ui.kind === 'podcast' || ui.kind === 'youtube') return showType(c.id) === ui.kind;
   if (ui.kind === 'shorts' || ui.kind === 'discover') return c.kind !== 'rss' && shortsChans.has(c.id);
   if (ui.kind === 'favorites') return favChans.has(c.id) || isFavShow(c.id);
+  if (ui.kind === 'progress') return Object.values(lib.episodes).some(e => e.ch === c.id && inProgress(e.id));
   return true;
 }
 let shortsChans = new Set(), favChans = new Set();
