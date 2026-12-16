@@ -11,7 +11,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="styles.css?v=21">
+<link rel="stylesheet" href="styles.css?v=22">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -136,9 +136,10 @@
     </label>
     <div class="field"><span>Topics for your "For you" suggestions</span>
       <div class="tag-box" id="tagBox">
-        <span id="tagList"></span>
         <input id="tagInput" type="text" placeholder="Type a topic, press Enter" autocomplete="off" enterkeyhint="done" aria-label="Add a topic">
+        <button id="tagAddBtn" type="button" class="btn small">Add</button>
       </div>
+      <div id="tagList" class="tag-list"></div>
       <input id="sInterests" type="hidden">
       <div id="tagSuggest" class="tag-suggest"></div>
     </div>
@@ -199,6 +200,6 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="app.js?v=21"></script>
+<script src="app.js?v=22"></script>
 </body>
 </html>

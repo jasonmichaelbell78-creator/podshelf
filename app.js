@@ -1146,11 +1146,11 @@ function bindTags() {
     if (ev.key === 'Enter' || ev.key === ',') { ev.preventDefault(); add(); }
     else if (ev.key === 'Backspace' && !inp.value && settings_tags.length) setTags(settings_tags.slice(0, -1));
   });
-  inp.addEventListener('blur', add);
-  $('#tagBox').addEventListener('click', ev => {
+  inp.addEventListener('blur', () => setTimeout(add, 150));
+  $('#tagAddBtn').addEventListener('click', () => { add(); inp.focus(); });
+  $('#tagList').addEventListener('click', ev => {
     const x = ev.target.closest('[data-untag]');
-    if (x) { setTags(settings_tags.filter((_, i) => i !== Number(x.dataset.untag))); return; }
-    inp.focus();
+    if (x) setTags(settings_tags.filter((_, i) => i !== Number(x.dataset.untag)));
   });
   $('#tagSuggest').addEventListener('click', ev => { const b = ev.target.closest('[data-tag]'); if (b) setTags([...settings_tags, b.dataset.tag]); });
 }

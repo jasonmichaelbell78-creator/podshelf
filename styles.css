@@ -308,9 +308,10 @@ body.noscroll { overflow: hidden; }
 @media (max-width: 600px) { .show-row .star-btn { margin-left: 50px; } .show-row .seg.mini { margin-left: 6px; } }
 
 /* Topic tags */
-.tag-box { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 40px; padding: 5px 6px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); cursor: text; }
+.tag-box { display: flex; gap: 6px; align-items: center; min-height: 40px; padding: 4px 4px 4px 6px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
 .tag-box:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
-#tagList { display: contents; }
+.tag-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.tag-list:empty { display: none; }
 .tag-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 13px; font-weight: 600; }
 .tag-chip button { border: 0; background: rgba(0,0,0,.15); color: inherit; width: 20px; height: 20px; border-radius: 50%; cursor: pointer; font-size: 14px; line-height: 1; padding: 0; }
 #tagInput { flex: 1; min-width: 140px; border: 0; outline: 0; background: transparent; min-height: 28px; padding: 0 4px; color: var(--text); font-size: 14px; }
