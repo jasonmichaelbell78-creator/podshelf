@@ -27,13 +27,14 @@
 <div class="layout" id="layout" data-view="episodes">
   <main id="main">
     <section id="playerWrap" class="player-wrap" hidden>
-      <div class="player-frame"><div id="player"></div></div>
+      <div class="player-frame"><div id="player"></div><video id="media" playsinline controls preload="metadata"></video></div>
       <div class="player-meta">
         <div class="now">
           <h2 id="nowTitle"></h2>
           <p id="nowChannel"></p>
         </div>
         <div class="player-actions">
+          <button id="speedBtn" class="btn" type="button" aria-label="Playback speed">1×</button>
           <button id="nowSave" class="btn" type="button">Save</button>
           <button id="nowWatched" class="btn" type="button">Mark watched</button>
           <a id="nowYT" class="btn" target="_blank" rel="noopener">YouTube ↗</a>
@@ -132,6 +133,9 @@
     <label class="field"><span>Interests for suggestions (comma separated)</span>
       <input id="sInterests" type="text" placeholder="e.g. comedy podcast, true crime, NFL">
     </label>
+    <label class="field"><span>Feed helper link (optional, for podcast hosts that block web apps)</span>
+      <input id="sProxy" type="text" autocomplete="off" spellcheck="false" placeholder="https://your-helper.workers.dev/?url=">
+    </label>
     <p class="muted" id="quotaNote"></p>
     <div class="dlg-actions split">
       <div>
@@ -149,6 +153,17 @@
 <dialog id="showsDlg">
   <form method="dialog" class="dlg">
     <h2>Shows</h2>
+    <section class="add-box">
+      <h3>Add a podcast</h3>
+      <p class="muted">Search by name, or paste a feed link or Apple Podcasts link. Shows that are also on YouTube appear once, as the video.</p>
+      <div class="row">
+        <input id="addQ" type="search" placeholder="Show name or link" autocomplete="off">
+        <button id="addFind" class="btn primary small" type="button">Find</button>
+      </div>
+      <div id="addResults" class="add-results"></div>
+      <p class="muted">Have a list exported from another podcast app? <button id="opmlBtn" type="button" class="linkish">Import OPML file</button><input id="opmlFile" type="file" accept=".opml,.xml,text/xml,application/xml" hidden></p>
+    </section>
+    <h3>Your shows</h3>
     <p class="muted">Untick channels that aren't podcasts. Their episodes stay hidden and aren't checked on sync.</p>
     <div class="row">
       <input id="showsQ" type="search" placeholder="Filter shows">

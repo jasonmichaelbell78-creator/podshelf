@@ -75,7 +75,14 @@ New origins can take a few minutes to start working.
 - **For you panel:** suggestions come from YouTube search, built from the shows you actually watch plus any interests you type in Settings. Channels you already follow are left out. "Not for me" hides a channel from suggestions. YouTube does not let outside apps see your real YouTube recommendations, so this is the replacement.
 - **Ads:** embedded videos can still show YouTube ads.
 
-### API limits
+### Podcast feeds (non-YouTube shows)
+Open **Shows → Add a podcast**. Type a show's name and tap Find, or paste a feed link or an Apple Podcasts link. You can also import an OPML list exported from another podcast app.
+- Every feed is checked before it's added. If it doesn't load, you'll see why and nothing is added.
+- If the same episode is also on your YouTube list, only the YouTube video shows.
+- Audio-only shows play as audio, with speed control and lock-screen controls.
+- A few hosts (Spotify-hosted shows, Acast, Buzzsprout) block web apps from reading their feeds. Those need a small free "feed helper" (a Cloudflare Worker); paste its link in Settings.
+
+## API limits
 Google gives each project 10,000 free units a day (resets at midnight Pacific).
 - A sync costs about 1 unit per show, plus a little extra. 100 shows ≈ 105 units.
 - A suggestions refresh costs 100 units per topic (up to 4 topics, so up to 400). They auto-refresh at most every 12 hours.

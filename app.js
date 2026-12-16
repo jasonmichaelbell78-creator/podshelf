@@ -24,7 +24,7 @@ const settings = Object.assign({ clientId: '', perChannel: 15, interests: '' }, 
 if (!settings.clientId) settings.clientId = DEFAULT_CLIENT_ID;
 let lib = Object.assign({ channels: {}, episodes: {}, lastSync: 0, quotaDay: '', quotaUsed: 0 }, store.get('lib', {}));
 // watched/saved hold "turned on" times; unwatched/unsaved hold "turned off" times, so devices can merge correctly.
-let st = Object.assign({ watched: {}, saved: {}, unwatched: {}, unsaved: {}, progress: {}, hiddenRec: {}, showPrefs: {}, savedMeta: {} }, store.get('state', {}));
+let st = Object.assign({ watched: {}, saved: {}, unwatched: {}, unsaved: {}, progress: {}, hiddenRec: {}, showPrefs: {}, savedMeta: {}, feeds: {} }, store.get('state', {}));
 let recs = store.get('recs', { items: [], at: 0 });
 let auth = store.get('auth', { token: null, exp: 0 });
 const ui = Object.assign({ q: '', show: 'all', channel: '', len: 'noshorts', posted: 'all', sort: 'new' }, store.get('ui', {}));
@@ -150,7 +150,7 @@ async function driveFetch(url, opts = {}) {
 function cloudPayload() {
   const savedMeta = {};
   for (const id in st.saved) { const e = lib.episodes[id] || st.savedMeta[id]; if (e) savedMeta[id] = { id: e.id, ch: e.ch, chTitle: e.chTitle || (lib.channels[e.ch] && lib.channels[e.ch].title) || '', title: e.title, at: e.at, dur: e.dur, live: e.live || '' }; }
-  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, savedMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0 };
+  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, feeds: st.feeds, savedMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0 };
 }
 
 // Merge another device's state into ours: for each item, the most recent change wins.
@@ -168,6 +168,8 @@ function mergeState(c) {
   for (const [id, p] of Object.entries(c.progress || {})) if (!st.progress[id] || later(p.at, st.progress[id].at)) st.progress[id] = p;
   for (const [id, t] of Object.entries(c.hiddenRec || {})) if (!st.hiddenRec[id]) st.hiddenRec[id] = t;
   for (const [id, p] of Object.entries(c.showPrefs || {})) if (!st.showPrefs[id] || later(p.at, st.showPrefs[id].at)) st.showPrefs[id] = p;
+  for (const [u, f] of Object.entries(c.feeds || {})) if (!st.feeds[u] || later(f.at, st.feeds[u].at)) st.feeds[u] = f;
+  ensureFeedChannels();
   for (const [id, p] of Object.entries(st.showPrefs)) if (lib.channels[id]) lib.channels[id].included = p.on;
   for (const [id, m] of Object.entries(c.savedMeta || {})) {
     st.savedMeta[id] = m;
@@ -202,7 +204,8 @@ async function cloudSync() {
       await driveFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body: multi });
     }
     store.set('cloudAt', Date.now());
-    fillChannelFilter(); render(); updatePlayerButtons();
+    prune(); fillChannelFilter(); render(); updatePlayerButtons();
+    if (Object.entries(st.feeds).some(([u, f]) => f.on && !(lib.channels[feedChId(u)] || {}).lastFetch)) refreshFeeds(false).catch(() => {});
   } catch (e) {
     console.error(e); toast('Cross-device sync: ' + (e.message || e), 6000);
   } finally {
@@ -260,10 +263,10 @@ async function sync() {
       const pref = st.showPrefs[s.id];
       lib.channels[s.id] = { ...s, included: pref ? pref.on : (prev ? prev.included !== false : true), subscribed: true };
     }
-    for (const id in lib.channels) if (!subIds.has(id)) lib.channels[id].subscribed = false;
+    for (const id in lib.channels) if (!subIds.has(id) && lib.channels[id].kind !== 'rss') lib.channels[id].subscribed = false;
 
     // 2. Latest uploads for each included show (each channel's uploads playlist is "UU" + the rest of its ID)
-    const ids = subs.filter(s => lib.channels[s.id].included).map(s => s.id);
+    const ids = subs.filter(s => lib.channels[s.id].included !== false).map(s => s.id);
     const needDetails = []; let done = 0;
     await pool(ids, 6, async cid => {
       try {
@@ -299,6 +302,9 @@ async function sync() {
       setStatus(`Getting episode lengths… ${Math.min(i + 50, needDetails.length)}/${needDetails.length}`);
     }
 
+    setStatus('Checking podcast feeds…');
+    await refreshFeeds(true);
+    markDupes();
     prune();
     lib.lastSync = Date.now();
     saveLib();
@@ -340,7 +346,7 @@ function filtered() {
     const ch = lib.channels[e.ch];
     const chOn = ch && ch.included !== false && ch.subscribed !== false;
     if (!chOn && !(ui.show === 'saved' && st.saved[e.id])) return false;
-    if (e.live === 'upcoming') return false;
+    if (e.live === 'upcoming' || e.dup) return false;
     if (ui.channel && e.ch !== ui.channel) return false;
     if (minLen && e.live !== 'live' && e.dur != null && e.dur < minLen) return false;
     if (now - e.at > maxAge) return false;
@@ -369,9 +375,11 @@ function cardHtml(e) {
   const p = st.progress[e.id];
   const pct = w ? 100 : (p && p.d ? Math.min(100, Math.round(p.t / p.d * 100)) : 0);
   const durBadge = e.live === 'live' ? '<span class="dur live">LIVE</span>' : (e.dur ? `<span class="dur">${fmtDur(e.dur)}</span>` : '');
+  const kindBadge = e.src === 'rss' ? `<span class="kind">${e.kind === 'video' ? 'Video feed' : 'Audio'}</span>` : '';
+  const img = e.src === 'rss' ? (e.img || ch.thumb || '') : thumbUrl(e.id);
   return `<article class="card${w ? ' watched' : ''}" data-id="${esc(e.id)}">
     <button class="thumb" data-act="play" aria-label="Play ${esc(e.title)}">
-      <img loading="lazy" src="${thumbUrl(e.id)}" alt="" onerror="this.classList.add('broken')">${durBadge}
+      ${img ? `<img loading="lazy" src="${esc(img)}" alt="" onerror="this.classList.add('broken')">` : ''}${durBadge}${kindBadge}
       ${pct ? `<span class="bar"><i style="width:${pct}%"></i></span>` : ''}
     </button>
     <div class="card-body">
@@ -445,9 +453,12 @@ function setWatched(id, on) {
   saveState();
 }
 
-/* ---------- Player ---------- */
-let ytReady = null, player = null, current = null, tick = null;
+/* ---------- Player (YouTube embed, or a plain video/audio element for podcast feeds) ---------- */
+let ytReady = null, player = null, current = null, tick = null, mode = 'yt';
+const RATES = [1, 1.25, 1.5, 1.75, 2, 0.75];
+let rate = Number(store.get('rate', 1)) || 1;
 const extraMeta = {}; // episodes played from suggestions
+const media = () => $('#media');
 function loadYT() {
   if (ytReady) return ytReady;
   ytReady = new Promise(res => {
@@ -461,6 +472,11 @@ function updatePlayerButtons() {
   if (!current) return;
   $('#nowSave').textContent = st.saved[current.id] ? 'Saved' : 'Save';
   $('#nowWatched').textContent = st.watched[current.id] ? 'Watched' : 'Mark watched';
+  $('#speedBtn').textContent = rate + '×';
+}
+function startPos(e) {
+  const p = st.progress[e.id];
+  return p && p.t > 30 && !st.watched[e.id] && (!p.d || p.t < p.d - 10) ? Math.floor(p.t) : 0;
 }
 async function play(id) {
   const e = episodeById(id); if (!e) return;
@@ -468,43 +484,85 @@ async function play(id) {
   current = e;
   const ch = lib.channels[e.ch];
   $('#nowTitle').textContent = e.title;
-  $('#nowChannel').textContent = (ch ? ch.title : e.chTitle || '') + (e.at ? ' · ' + ago(e.at) : '');
-  $('#nowYT').href = `https://www.youtube.com/watch?v=${encodeURIComponent(e.id)}`;
+  $('#nowChannel').textContent = (ch ? ch.title : e.chTitle || '') + (e.at ? ' · ' + ago(e.at) : '') + (e.src === 'rss' && e.kind === 'audio' ? ' · audio' : '');
+  const link = $('#nowYT');
+  if (e.src === 'rss') { link.href = e.link || e.media; link.textContent = 'Source ↗'; }
+  else { link.href = `https://www.youtube.com/watch?v=${encodeURIComponent(e.id)}`; link.textContent = 'YouTube ↗'; }
   updatePlayerButtons();
   $('#playerWrap').hidden = false;
   setView('episodes');
   window.scrollTo({ top: 0, behavior: 'smooth' });
-  const p = st.progress[e.id];
-  const start = p && p.t > 30 && !st.watched[e.id] && (!p.d || p.t < p.d - 10) ? Math.floor(p.t) : 0;
-  await loadYT();
-  if (player && player.loadVideoById) {
-    player.loadVideoById({ videoId: e.id, startSeconds: start });
+  const start = startPos(e);
+  if (e.src === 'rss') {
+    mode = 'rss'; $('#playerWrap').dataset.mode = 'rss';
+    try { player && player.pauseVideo && player.pauseVideo(); } catch {}
+    const m = media();
+    m.poster = e.img || (ch && ch.thumb) || '';
+    m.src = e.media; m.dataset.id = e.id;
+    m.playbackRate = rate;
+    const seek = () => { if (start) m.currentTime = start; m.playbackRate = rate; };
+    m.addEventListener('loadedmetadata', seek, { once: true });
+    m.play().catch(() => {});
+    if ('mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({ title: e.title, artist: ch ? ch.title : '', artwork: m.poster ? [{ src: m.poster, sizes: '512x512' }] : [] });
+        navigator.mediaSession.setActionHandler('seekbackward', () => { m.currentTime = Math.max(0, m.currentTime - 15); });
+        navigator.mediaSession.setActionHandler('seekforward', () => { m.currentTime = m.currentTime + 30; });
+      } catch {}
+    }
   } else {
-    player = new YT.Player('player', {
-      host: 'https://www.youtube-nocookie.com',
-      videoId: e.id,
-      playerVars: { autoplay: 1, start, rel: 0, playsinline: 1, modestbranding: 1 },
-      events: { onStateChange: onPlayerState }
-    });
+    mode = 'yt'; $('#playerWrap').dataset.mode = 'yt';
+    const m = media(); m.pause(); m.removeAttribute('src'); m.load();
+    await loadYT();
+    if (player && player.loadVideoById) {
+      player.loadVideoById({ videoId: e.id, startSeconds: start });
+    } else {
+      player = new YT.Player('player', {
+        host: 'https://www.youtube-nocookie.com',
+        videoId: e.id,
+        playerVars: { autoplay: 1, start, rel: 0, playsinline: 1, modestbranding: 1 },
+        events: { onStateChange: onPlayerState, onReady: () => { try { player.setPlaybackRate(rate); } catch {} } }
+      });
+    }
   }
   if (start) toast(`Resuming at ${fmtDur(start)}`, 2500);
 }
 function onPlayerState(ev) {
   if (ev.data === YT.PlayerState.PLAYING) {
+    try { if (player.getPlaybackRate() !== rate) player.setPlaybackRate(rate); } catch {}
     clearInterval(tick); tick = setInterval(() => saveProgress(false), 10000);
   } else {
     clearInterval(tick); saveProgress(true);
   }
   if (ev.data === YT.PlayerState.ENDED && current) { setWatched(current.id, true); updatePlayerButtons(); render(); }
 }
+function bindMedia() {
+  const m = media();
+  m.addEventListener('play', () => { clearInterval(tick); tick = setInterval(() => saveProgress(false), 10000); });
+  m.addEventListener('pause', () => { clearInterval(tick); saveProgress(true); });
+  m.addEventListener('ended', () => { clearInterval(tick); if (current) { setWatched(current.id, true); updatePlayerButtons(); render(); } });
+  m.addEventListener('error', () => { if (mode === 'rss' && m.getAttribute('src')) toast('This episode\'s file would not play. Try "Source ↗".', 5000); });
+}
+function cycleSpeed() {
+  rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length]; store.set('rate', rate);
+  if (mode === 'rss') media().playbackRate = rate;
+  else { try { player && player.setPlaybackRate && player.setPlaybackRate(rate); } catch {} }
+  updatePlayerButtons();
+}
 // push=false while playing (saves locally every 10s); push=true on pause/close sends it to other devices.
 function saveProgress(push = true) {
-  if (!player || !current || typeof player.getCurrentTime !== 'function') return;
+  if (!current) return;
   let t = 0, d = 0;
-  try {
-    if (player.getVideoData && player.getVideoData().video_id !== current.id) return;
-    t = player.getCurrentTime() || 0; d = player.getDuration() || current.dur || 0;
-  } catch { return; }
+  if (mode === 'rss') {
+    const m = media(); if (m.dataset.id !== current.id) return;
+    t = m.currentTime || 0; d = isFinite(m.duration) ? m.duration : (current.dur || 0);
+  } else {
+    if (!player || typeof player.getCurrentTime !== 'function') return;
+    try {
+      if (player.getVideoData && player.getVideoData().video_id !== current.id) return;
+      t = player.getCurrentTime() || 0; d = player.getDuration() || current.dur || 0;
+    } catch { return; }
+  }
   if (t < 5) return;
   st.progress[current.id] = { t, d, at: Date.now() };
   if (d && t / d > 0.95 && !st.watched[current.id]) { st.watched[current.id] = Date.now(); delete st.unwatched[current.id]; }
@@ -513,7 +571,166 @@ function saveProgress(push = true) {
 function closePlayer() {
   saveProgress(); clearInterval(tick);
   try { player && player.stopVideo && player.stopVideo(); } catch {}
+  const m = media(); m.pause(); m.removeAttribute('src'); m.load(); m.dataset.id = '';
   $('#playerWrap').hidden = true; current = null; render();
+}
+
+/* ---------- Podcast feeds (RSS) ---------- */
+// Feed list lives in st.feeds (synced across devices): url -> { on, at, title }.
+// Each feed shows up as a "channel" with id rss:<hash> so filters, Shows and sorting all work the same.
+function hashStr(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
+const feedChId = url => 'rss:' + hashStr(url);
+let feedsBusy = false;
+
+function ensureFeedChannels() {
+  for (const [url, f] of Object.entries(st.feeds)) {
+    const id = feedChId(url);
+    const ch = lib.channels[id];
+    if (f.on) {
+      const pref = st.showPrefs[id];
+      lib.channels[id] = { id, kind: 'rss', url, title: (ch && ch.title) || f.title || url, thumb: (ch && ch.thumb) || '', error: ch ? ch.error : '', lastFetch: ch ? ch.lastFetch : 0, included: pref ? pref.on : (ch ? ch.included !== false : true), subscribed: true };
+    } else if (ch) { ch.subscribed = false; }
+  }
+}
+async function fetchText(url) {
+  const tryFetch = async u => { const r = await fetch(u, { cache: 'no-cache' }); if (!r.ok) { const e = new Error(`Feed returned error ${r.status}`); e.status = r.status; throw e; } return r.text(); };
+  try { return await tryFetch(url); }
+  catch (e) {
+    if (e.status || !settings.proxy) { if (!e.status) e.message = 'This podcast host blocks web apps from reading its feed.'; throw e; }
+    return tryFetch(settings.proxy + encodeURIComponent(url));
+  }
+}
+function kids(el, name) { return Array.from(el.children).filter(c => c.nodeName === name); }
+function kid(el, name) { return kids(el, name)[0] || null; }
+function kidText(el, name) { const k = kid(el, name); return k ? k.textContent.trim() : ''; }
+function stripHtml(s) { return (s || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim(); }
+function parseItunesDur(s) {
+  s = (s || '').trim(); if (!s) return null;
+  if (/^\d+$/.test(s)) return Number(s);
+  const parts = s.split(':').map(Number); if (parts.some(isNaN)) return null;
+  return parts.reduce((a, b) => a * 60 + b, 0);
+}
+const isVideo = (type, url) => /^video\//i.test(type || '') || /\.(mp4|m4v|mov|webm)(\?|$)/i.test(url || '');
+function parseFeed(text, url) {
+  const doc = new DOMParser().parseFromString(text, 'text/xml');
+  const ch = doc.getElementsByTagName('channel')[0];
+  if (doc.getElementsByTagName('parsererror').length || !ch) throw new Error('That link is not a podcast feed.');
+  const chImg = (kid(ch, 'itunes:image') && kid(ch, 'itunes:image').getAttribute('href')) || (kid(ch, 'image') && kidText(kid(ch, 'image'), 'url')) || '';
+  const items = kids(ch, 'item').map(it => {
+    const enc = kid(it, 'enclosure');
+    let mediaUrl = enc ? enc.getAttribute('url') : '', type = enc ? enc.getAttribute('type') : '';
+    // Podcasting 2.0 video alternates: prefer a video version when the feed offers one
+    for (const alt of kids(it, 'podcast:alternateEnclosure')) {
+      const t = alt.getAttribute('type') || ''; const src = kid(alt, 'podcast:source');
+      if (/^video\//i.test(t) && src && src.getAttribute('uri')) { mediaUrl = src.getAttribute('uri'); type = t; break; }
+    }
+    if (!mediaUrl) return null;
+    const guid = kidText(it, 'guid') || mediaUrl;
+    const img = kid(it, 'itunes:image');
+    return {
+      id: 'rss:' + hashStr(url + '|' + guid),
+      src: 'rss', ch: feedChId(url),
+      title: decodeHtml(kidText(it, 'title')) || 'Untitled episode',
+      desc: stripHtml(kidText(it, 'itunes:summary') || kidText(it, 'description')).slice(0, 200),
+      at: Date.parse(kidText(it, 'pubDate')) || 0,
+      dur: parseItunesDur(kidText(it, 'itunes:duration')),
+      media: mediaUrl, kind: isVideo(type, mediaUrl) ? 'video' : 'audio',
+      img: (img && img.getAttribute('href')) || '',
+      link: kidText(it, 'link'), live: ''
+    };
+  }).filter(Boolean).sort((a, b) => b.at - a.at).slice(0, Math.max(25, settings.perChannel * 2));
+  return { title: decodeHtml(kidText(ch, 'title')) || url, image: chImg, items };
+}
+// Fetch and check a feed: it must load, be a real podcast feed, and have playable episodes.
+async function verifyFeed(url) {
+  const f = parseFeed(await fetchText(url), url);
+  if (!f.items.length) throw new Error('That feed has no playable episodes.');
+  return f;
+}
+function storeFeed(url, f) {
+  const ch = lib.channels[feedChId(url)]; if (!ch) return;
+  ch.title = f.title; ch.thumb = f.image; ch.error = ''; ch.lastFetch = Date.now();
+  if (st.feeds[url] && st.feeds[url].title !== f.title) st.feeds[url].title = f.title;
+  for (const e of f.items) { const ex = lib.episodes[e.id]; lib.episodes[e.id] = ex ? { ...ex, ...e, dup: ex.dup } : e; }
+}
+async function refreshFeed(url) {
+  ensureFeedChannels();
+  const id = feedChId(url), ch = lib.channels[id]; if (!ch) return;
+  try {
+    const f = parseFeed(await fetchText(url), url);
+    ch.title = f.title; ch.thumb = f.image; ch.error = ''; ch.lastFetch = Date.now();
+    if (st.feeds[url] && st.feeds[url].title !== f.title) st.feeds[url].title = f.title;
+    for (const e of f.items) { const ex = lib.episodes[e.id]; lib.episodes[e.id] = ex ? { ...ex, ...e, dup: ex.dup } : e; }
+  } catch (e) {
+    ch.error = e.message || String(e); ch.lastFetch = Date.now();
+  }
+}
+async function refreshFeeds(force) {
+  if (DEMO || feedsBusy) return;
+  ensureFeedChannels();
+  const urls = Object.entries(st.feeds).filter(([u, f]) => f.on && (lib.channels[feedChId(u)] || {}).included !== false)
+    .map(([u]) => u).filter(u => force || Date.now() - ((lib.channels[feedChId(u)] || {}).lastFetch || 0) > 20 * 60e3);
+  if (!urls.length) return;
+  feedsBusy = true;
+  try {
+    let done = 0;
+    await pool(urls, 4, async u => { await refreshFeed(u); if (!syncing) setStatus(`Checking podcast feeds… ${++done}/${urls.length}`); });
+    markDupes(); prune(); saveLib(); fillChannelFilter(); render();
+    const bad = urls.filter(u => (lib.channels[feedChId(u)] || {}).error);
+    if (bad.length) toast(`${bad.length} feed${bad.length > 1 ? 's' : ''} couldn't load. See Shows for details.`, 5000);
+  } finally { feedsBusy = false; if (!syncing) idleStatus(); }
+}
+function addFeeds(list) { // list of { url, title }
+  const now = Date.now(); let n = 0;
+  for (const { url, title } of list) {
+    const u = (url || '').trim(); if (!/^https?:\/\//i.test(u)) continue;
+    if (st.feeds[u] && st.feeds[u].on) continue;
+    st.feeds[u] = { on: true, at: now, title: title || '' }; n++;
+  }
+  if (n) { saveState(); ensureFeedChannels(); saveLib(); }
+  return n;
+}
+function removeFeed(url) {
+  st.feeds[url] = { ...(st.feeds[url] || {}), on: false, at: Date.now() };
+  const ch = lib.channels[feedChId(url)]; if (ch) ch.subscribed = false;
+  saveState(); prune(); saveLib(); fillChannelFilter(); render();
+}
+
+// Hide a feed episode when the same episode is already on YouTube (the video version wins).
+const DUP_STOP = new Set('the and with for from episode podcast show full live you your this that are was ft feat vs'.split(' '));
+function titleWords(t) { return new Set((t || '').toLowerCase().replace(/&amp;/g, '&').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(w => w.length > 2 && !DUP_STOP.has(w))); }
+function sameEpisode(a, b) {
+  const A = titleWords(a), B = titleWords(b); if (!A.size || !B.size) return false;
+  let n = 0; for (const w of A) if (B.has(w)) n++;
+  return (n >= 3 && n / Math.min(A.size, B.size) >= 0.75) || n / (A.size + B.size - n) >= 0.6;
+}
+function markDupes() {
+  const yt = Object.values(lib.episodes).filter(e => e.src !== 'rss').sort((a, b) => a.at - b.at);
+  const win = 3 * 864e5;
+  for (const e of Object.values(lib.episodes)) {
+    if (e.src !== 'rss') continue;
+    e.dup = '';
+    let lo = 0, hi = yt.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (yt[mid].at < e.at - win) lo = mid + 1; else hi = mid; }
+    for (let i = lo; i < yt.length && yt[i].at <= e.at + win; i++) if (sameEpisode(e.title, yt[i].title)) { e.dup = yt[i].id; break; }
+  }
+}
+
+// Find shows by name (Apple's podcast directory), or resolve an Apple Podcasts link to its feed.
+async function searchPodcasts(term) {
+  const r = await fetch(`https://itunes.apple.com/search?media=podcast&entity=podcast&limit=12&term=${encodeURIComponent(term)}`);
+  if (!r.ok) throw new Error('Podcast search is not responding. Try again in a minute.');
+  const j = await r.json();
+  return (j.results || []).filter(x => x.feedUrl).map(x => ({ url: x.feedUrl, title: x.collectionName, author: x.artistName, img: x.artworkUrl100 || x.artworkUrl60 || '' }));
+}
+async function appleLinkToFeed(link) {
+  const m = /id(\d{5,})/.exec(link); if (!m) return null;
+  const r = await fetch(`https://itunes.apple.com/lookup?id=${m[1]}`); const j = await r.json();
+  const x = (j.results || [])[0]; return x && x.feedUrl ? { url: x.feedUrl, title: x.collectionName } : null;
+}
+function parseOpml(text) {
+  const doc = new DOMParser().parseFromString(text, 'text/xml');
+  return Array.from(doc.getElementsByTagName('outline')).filter(o => o.getAttribute('xmlUrl'))
+    .map(o => ({ url: o.getAttribute('xmlUrl'), title: o.getAttribute('title') || o.getAttribute('text') || '' }));
 }
 
 /* ---------- Suggestions ---------- */
@@ -602,6 +819,7 @@ function openSettings() {
   $('#sClientId').value = settings.clientId;
   $('#sPer').value = String(settings.perChannel);
   $('#sInterests').value = settings.interests;
+  $('#sProxy').value = settings.proxy || '';
   const used = lib.quotaDay === today() ? lib.quotaUsed : 0;
   $('#quotaNote').textContent = `API use today on this device: about ${used.toLocaleString()} of 10,000 free daily units. A sync costs about 1 unit per show; a suggestions refresh about 100 per topic.`;
   $('#settingsDlg').showModal();
@@ -615,10 +833,31 @@ function renderShows() {
   $('#showsList').innerHTML = chans.length ? chans.map(c => `<label class="show-row">
       <input type="checkbox" data-ch="${esc(c.id)}" ${c.included !== false ? 'checked' : ''}>
       ${c.thumb ? `<img src="${esc(c.thumb)}" alt="" loading="lazy">` : '<img alt="">'}
-      <span>${esc(c.title)}</span><small>${counts[c.id] || 0}</small></label>`).join('')
-    : `<p class="muted" style="padding:12px">${Object.keys(lib.channels).length ? 'No shows match.' : 'Sync first to load your subscriptions.'}</p>`;
+      <span class="show-name">${esc(c.title)}${c.kind === 'rss' ? ' <em class="tag">Feed</em>' : ''}${c.error ? `<br><small class="err">${esc(c.error)}</small>` : ''}</span>
+      <small>${counts[c.id] || 0}</small>${c.kind === 'rss' ? `<button type="button" class="x" data-remove="${esc(c.url)}" aria-label="Remove ${esc(c.title)}">×</button>` : ''}</label>`).join('')
+    : `<p class="muted" style="padding:12px">${Object.keys(lib.channels).length ? 'No shows match.' : 'Sync to load your YouTube subscriptions, or add a podcast above.'}</p>`;
 }
 let showsChanged = false;
+
+// Verify every feed before adding it. Only feeds that load and have episodes get added.
+async function addAndLoad(list, onProgress) {
+  const todo = list.filter(x => x.url && /^https?:\/\//i.test(x.url.trim()) && !(st.feeds[x.url.trim()] && st.feeds[x.url.trim()].on));
+  const good = [], bad = [];
+  let done = 0;
+  await pool(todo, 4, async x => {
+    const url = x.url.trim();
+    try { good.push({ url, title: x.title, f: await verifyFeed(url) }); }
+    catch (e) { bad.push({ url, title: x.title || url, why: e.message || String(e) }); }
+    if (onProgress) onProgress(++done, todo.length);
+  });
+  if (good.length) {
+    addFeeds(good.map(g => ({ url: g.url, title: g.f.title })));
+    for (const g of good) storeFeed(g.url, g.f);
+    markDupes(); saveState(); saveLib(); fillChannelFilter(); render();
+  }
+  if ($('#showsDlg').open) renderShows();
+  return { added: good.length, skipped: list.length - todo.length, bad };
+}
 
 /* ---------- View switching (phone / tablet) ---------- */
 function setView(v) {
@@ -646,6 +885,7 @@ function bind() {
     if (cid !== settings.clientId) { auth = { token: null, exp: 0 }; store.del('auth'); store.del('everSigned'); }
     settings.clientId = cid;
     settings.perChannel = Number($('#sPer').value) || 15;
+    settings.proxy = $('#sProxy').value.trim();
     const oldInterests = settings.interests;
     settings.interests = $('#sInterests').value.trim();
     store.set('settings', settings);
@@ -687,6 +927,63 @@ function bind() {
   $('#nowSave').addEventListener('click', () => { if (!current) return; if (!lib.episodes[current.id] && !st.saved[current.id]) lib.episodes[current.id] = { ...current, dur: current.dur || null }; toggleSaved(current.id); saveLib(); updatePlayerButtons(); render(); });
   $('#nowWatched').addEventListener('click', () => { if (!current) return; setWatched(current.id, !st.watched[current.id]); updatePlayerButtons(); render(); });
   $('#closePlayer').addEventListener('click', closePlayer);
+  $('#speedBtn').addEventListener('click', cycleSpeed);
+  bindMedia();
+
+  // Add a podcast: search by name, paste a feed link or an Apple Podcasts link, or import an OPML list
+  const addResults = $('#addResults');
+  const addOne = async f => {
+    addResults.innerHTML = '<p class="muted">Checking the feed…</p>';
+    const r = await addAndLoad([f]);
+    if (r.added) { addResults.innerHTML = `<p class="muted">Added <b>${esc(st.feeds[f.url.trim()].title || f.url)}</b>.</p>`; $('#addQ').value = ''; }
+    else if (r.skipped) addResults.innerHTML = '<p class="muted">That podcast is already added.</p>';
+    else addResults.innerHTML = `<p class="muted err">Not added: ${esc(r.bad[0].why)}</p>`;
+  };
+  const doFind = async () => {
+    const v = $('#addQ').value.trim(); if (!v) return;
+    addResults.innerHTML = '<p class="muted">Looking…</p>';
+    try {
+      if (/podcasts\.apple\.com/i.test(v)) {
+        const f = await appleLinkToFeed(v);
+        if (!f) throw new Error('Could not find a feed for that Apple Podcasts link.');
+        return addOne(f);
+      }
+      if (/^https?:\/\//i.test(v)) return addOne({ url: v });
+      const res = await searchPodcasts(v);
+      addResults.innerHTML = res.length ? res.map(r => `<div class="add-row">
+          ${r.img ? `<img src="${esc(r.img)}" alt="">` : '<img alt="">'}
+          <span><b>${esc(r.title)}</b><br><small>${esc(r.author || '')}</small></span>
+          ${st.feeds[r.url] && st.feeds[r.url].on ? '<em class="tag">Added</em>' : `<button type="button" class="btn small" data-add="${esc(r.url)}" data-title="${esc(r.title)}">Add</button>`}
+        </div>`).join('') : '<p class="muted">No podcasts found. Try a different name, or paste the feed link.</p>';
+    } catch (e) { addResults.innerHTML = `<p class="muted">${esc(e.message || e)}</p>`; }
+  };
+  $('#addFind').addEventListener('click', doFind);
+  $('#addQ').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); doFind(); } });
+  addResults.addEventListener('click', async ev => {
+    const b = ev.target.closest('[data-add]'); if (!b) return;
+    b.disabled = true; b.textContent = 'Checking…';
+    const r = await addAndLoad([{ url: b.dataset.add, title: b.dataset.title }]);
+    if (r.added || r.skipped) b.outerHTML = '<em class="tag">Added</em>';
+    else { b.outerHTML = `<small class="err">Not added: ${esc(r.bad[0].why)}</small>`; }
+  });
+  $('#opmlBtn').addEventListener('click', () => $('#opmlFile').click());
+  $('#opmlFile').addEventListener('change', async ev => {
+    const f = ev.target.files[0]; if (!f) return;
+    try {
+      const list = parseOpml(await f.text());
+      if (!list.length) throw new Error('No podcast feeds found in that file.');
+      addResults.innerHTML = `<p class="muted">Checking ${list.length} feeds…</p>`;
+      const r = await addAndLoad(list, (d, t) => { addResults.innerHTML = `<p class="muted">Checking feeds… ${d}/${t}</p>`; });
+      addResults.innerHTML = `<p class="muted">Added ${r.added}${r.skipped ? `, ${r.skipped} already added` : ''}${r.bad.length ? `, ${r.bad.length} not added:` : '.'}</p>` +
+        r.bad.map(x => `<p class="muted"><b>${esc(x.title)}</b>: <span class="err">${esc(x.why)}</span></p>`).join('');
+    } catch (e) { toast(e.message || String(e), 5000); }
+    ev.target.value = '';
+  });
+  $('#showsList').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-remove]'); if (!b) return;
+    ev.preventDefault();
+    removeFeed(b.dataset.remove); renderShows(); toast('Podcast removed.');
+  });
 
   const openShows = () => { showsChanged = false; $('#showsQ').value = ''; renderShows(); $('#showsDlg').showModal(); if (document.activeElement) document.activeElement.blur(); };
   $('#showsBtn').addEventListener('click', openShows);
@@ -741,6 +1038,7 @@ function loadDemo() {
 
 /* ---------- Start ---------- */
 if (DEMO) loadDemo();
+ensureFeedChannels();
 bind();
 fillChannelFilter();
 render();
@@ -752,6 +1050,7 @@ if (!DEMO && settings.clientId && tokenValid()) {
   setTimeout(() => toast('New: watched and saved lists can now sync across devices. Tap Sync and allow Google Drive access.', 8000), 800);
 }
 setInterval(idleStatus, 60e3);
+if (!DEMO) refreshFeeds(false).catch(() => {});
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('sw.js').catch(e => console.warn('Service worker not registered', e));
