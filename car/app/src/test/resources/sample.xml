@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0">
+<channel>
+  <title>Sample &amp; Show</title>
+  <image><url>https://img.test/show.jpg</url><title>ignored</title></image>
+  <itunes:image href="https://img.test/itunes.jpg"/>
+  <item>
+    <title><![CDATA[Ep 3: Grizzlies & Tigers]]></title>
+    <guid isPermaLink="false">  abc-123  </guid>
+    <pubDate>Tue, 15 Dec 2026 10:00:00 -0600</pubDate>
+    <itunes:duration>1:02:03</itunes:duration>
+    <enclosure url="https://media.test/ep3.mp3" type="audio/mpeg" length="1"/>
+  </item>
+  <item>
+    <title>Ep 2 no guid</title>
+    <pubDate>Mon, 14 Dec 2026 10:00:00 GMT</pubDate>
+    <enclosure url="https://media.test/ep2.mp3" type="audio/mpeg"/>
+  </item>
+  <item>
+    <title>Ep 1 video alt, no guid</title>
+    <pubDate>Sun, 13 Dec 2026 10:00:00 GMT</pubDate>
+    <enclosure url="https://media.test/ep1.mp3" type="audio/mpeg"/>
+    <podcast:alternateEnclosure type="video/mp4"><podcast:source uri="https://media.test/ep1.mp4"/></podcast:alternateEnclosure>
+  </item>
+  <item><title>No media, skipped</title><guid>zzz</guid></item>
+</channel>
+</rss>
