@@ -366,3 +366,5 @@ body.noscroll { overflow: hidden; }
 .card-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 @media (max-width: 600px) { #layoutSeg { grid-column: 1 / -1; display: flex; } #layoutSeg button { flex: 1; justify-content: center; } }
 .ask-claude { align-self: flex-start; }
+.clips-link { color: var(--accent); text-decoration: none; font-weight: 600; }
+.clips-link:hover { text-decoration: underline; }

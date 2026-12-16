@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 37; // bumped on every release; must match version.json
+const APP_VERSION = 38; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -506,6 +506,14 @@ function filtered() {
 }
 
 let lastItems = [];
+// Some radio shows cut their broadcasts into topic clips that only live on the station's own site.
+// Link out to them from those shows' episodes.
+const CLIP_PAGES = [
+  [/memphis_wmfsfm-the_gabe_kuhn_show/, 'https://www.audacy.com/stations/929espn/shows/the-gabe-kuhn-show-c3205'],
+  [/memphis_wmfsfm-giannotto_&_jeffrey/, 'https://www.audacy.com/stations/929espn/shows/jeffrey-wright-company-62343'],
+  [/memphis_wmfsfm-jason_&_john/, 'https://www.audacy.com/stations/929espn/shows/jj-show-d685f']
+];
+function clipsUrl(chId) { const c = lib.channels[chId]; if (!c || !c.url) return ''; const m = CLIP_PAGES.find(([re]) => re.test(c.url)); return m ? m[1] : ''; }
 // YouTube thumbnails: sharp versions where the picture is big. Not every video has the full-HD one,
 // so each image falls back step by step (maxres -> sd -> hq -> mq) if a size is missing.
 const YT_SIZES = ['maxresdefault', 'sddefault', 'hqdefault', 'mqdefault'];
@@ -618,7 +626,7 @@ function cardHtml(e) {
     <div class="card-body">
       <div class="card-main">
       <button class="card-title" data-act="play">${esc(e.title)}</button>
-      <div class="card-sub"><span>${esc(ch.title)}</span><span>·</span><span>${esc(ago(e.at))}</span>${e.dur ? `<span class="card-len">· ${fmtDur(e.dur)}</span>` : ''}${e.src === 'rss' ? `<span class="card-len">· ${e.kind === 'video' ? 'video' : 'audio'}</span>` : ''}${inProgress(e.id) && p.d ? `<span>· ${fmtDur(Math.max(0, p.d - p.t))} left</span>` : ''}</div>
+      <div class="card-sub"><span>${esc(ch.title)}</span><span>·</span><span>${esc(ago(e.at))}</span>${e.dur ? `<span class="card-len">· ${fmtDur(e.dur)}</span>` : ''}${e.src === 'rss' ? `<span class="card-len">· ${e.kind === 'video' ? 'video' : 'audio'}</span>` : ''}${inProgress(e.id) && p.d ? `<span>· ${fmtDur(Math.max(0, p.d - p.t))} left</span>` : ''}${clipsUrl(e.ch) ? `<a class="clips-link" href="${clipsUrl(e.ch)}" target="_blank" rel="noopener">· Clips on Audacy ↗</a>` : ''}</div>
       ${e.desc ? `<p class="card-desc">${esc(e.desc)}</p>` : ''}
       </div>
       <div class="card-actions">
