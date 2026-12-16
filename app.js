@@ -1018,7 +1018,9 @@ function keywords(titles) {
 }
 function buildQueries() {
   const qs = [];
-  for (const s of settings.interests.split(',').map(x => x.trim()).filter(Boolean).slice(0, 3)) qs.push({ q: s, why: `Your interest: ${s}` });
+  // Use up to 3 of your topics per refresh, rotating, so a long list still gets covered over time.
+  const topics = settings.interests.split(',').map(x => x.trim()).filter(Boolean).sort(() => Math.random() - 0.5);
+  for (const s of topics.slice(0, 3)) qs.push({ q: s, why: `Your topic: ${s}` });
   const score = {}, titles = {};
   const add = (id, wgt) => { const e = lib.episodes[id]; if (!e) return; score[e.ch] = (score[e.ch] || 0) + wgt; (titles[e.ch] = titles[e.ch] || []).push(e.title); };
   for (const id in st.watched) add(id, 2);
@@ -1087,11 +1089,73 @@ function renderRecs(note) {
     </section>`).join('') + (recs.at ? `<p class="muted">Updated ${esc(ago(recs.at))}</p>` : '');
 }
 
+/* ---------- Topic tags (Settings) ---------- */
+// Suggested topics come from the shows and episodes you already follow.
+const TOPICS = [
+  ['Memphis Grizzlies', /grizz|ja morant|jaren jackson|cedric coward|memphis/i],
+  ['NBA', /\bnba\b|basketball|lakers|warriors|celtics|knicks/i],
+  ['NFL', /\bnfl\b|chiefs|cowboys|titans|quarterback|super bowl|football/i],
+  ['College basketball', /college basketball|march madness|ncaa|final four/i],
+  ['Space and astronomy', /space|astronom|universe|black hole|nasa|planet|galax|cosmic|telescope|star ?talk/i],
+  ['Physics', /physics|quantum|relativity|particle/i],
+  ['Science', /science|scientist|biology|evolution/i],
+  ['Politics', /politic|trump|congress|senate|election|democrat|republican|white house/i],
+  ['Comedy', /comedy|comedian|stand-?up|funny|laugh/i],
+  ['True crime', /true crime|murder|cold case|serial killer|scam/i],
+  ['AI and tech', /\bai\b|chatgpt|claude|openai|artificial intelligence|tech/i],
+  ['PC building', /pc build|\bgpu\b|nvidia|\bcpu\b|gaming pc/i],
+  ['History', /history|ancient|empire|medieval|world war/i],
+  ['Economics', /econom|inflation|recession|stock market|finance/i],
+  ['Geopolitics', /geopolit|china|russia|ukraine|nato|middle east/i],
+  ['Music', /music|album|rapper|hip ?hop|songwriter/i],
+  ['Star Wars', /star wars|jedi|mandalorian|sith/i],
+  ['Tabletop and gaming', /dungeons|d&d|video game|gaming/i],
+  ['Business', /\bceo\b|business|entrepreneur|startup/i],
+  ['Interviews', /interview|conversation with/i]
+];
+const tagList = () => settings_tags;
+let settings_tags = [];
+function suggestTopics() {
+  const text = {};
+  for (const c of Object.values(lib.channels)) if (c.subscribed !== false && c.included !== false) text[c.id] = c.title + ' ';
+  for (const e of Object.values(lib.episodes)) if (text[e.ch] !== undefined && text[e.ch].length < 4000) text[e.ch] += e.title + ' ';
+  const have = new Set(settings_tags.map(t => t.toLowerCase()));
+  return TOPICS.map(([label, re]) => [label, Object.values(text).filter(t => re.test(t)).length])
+    .filter(([label, n]) => n >= 2 && !have.has(label.toLowerCase())).sort((a, b) => b[1] - a[1]).slice(0, 10).map(x => x[0]);
+}
+function renderTags() {
+  settings_tags = $('#sInterests').value.split(',').map(x => x.trim()).filter(Boolean);
+  $('#tagList').innerHTML = settings_tags.map((t, i) => `<span class="tag-chip">${esc(t)}<button type="button" data-untag="${i}" aria-label="Remove ${esc(t)}">×</button></span>`).join('');
+  const sug = suggestTopics();
+  $('#tagSuggest').innerHTML = sug.length ? `<small>Suggested from your shows:</small> ${sug.map(t => `<button type="button" class="tag-add" data-tag="${esc(t)}">+ ${esc(t)}</button>`).join('')}` : '';
+}
+function setTags(list) {
+  const seen = new Set(); const out = [];
+  for (const t of list) { const k = t.trim().replace(/,/g, ' '); if (k && !seen.has(k.toLowerCase())) { seen.add(k.toLowerCase()); out.push(k); } }
+  $('#sInterests').value = out.join(', '); renderTags();
+}
+function bindTags() {
+  const inp = $('#tagInput');
+  const add = () => { const v = inp.value.trim(); if (!v) return; setTags([...settings_tags, ...v.split(',')]); inp.value = ''; };
+  inp.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter' || ev.key === ',') { ev.preventDefault(); add(); }
+    else if (ev.key === 'Backspace' && !inp.value && settings_tags.length) setTags(settings_tags.slice(0, -1));
+  });
+  inp.addEventListener('blur', add);
+  $('#tagBox').addEventListener('click', ev => {
+    const x = ev.target.closest('[data-untag]');
+    if (x) { setTags(settings_tags.filter((_, i) => i !== Number(x.dataset.untag))); return; }
+    inp.focus();
+  });
+  $('#tagSuggest').addEventListener('click', ev => { const b = ev.target.closest('[data-tag]'); if (b) setTags([...settings_tags, b.dataset.tag]); });
+}
+
 /* ---------- Settings and Shows dialogs ---------- */
 function openSettings() {
   $('#sClientId').value = settings.clientId;
   $('#sPer').value = String(settings.perChannel);
   $('#sInterests').value = settings.interests;
+  renderTags();
   $('#sProxy').value = settings.proxy || '';
   const used = lib.quotaDay === today() ? lib.quotaUsed : 0;
   $('#quotaNote').textContent = `API use today on this device: about ${used.toLocaleString()} of 10,000 free daily units. A sync costs about 1 unit per show; a suggestions refresh about 100 per topic.`;
@@ -1214,6 +1278,7 @@ function bind() {
   $('#nowFav').addEventListener('click', () => { if (!current) return; toggleFav(current.id); updatePlayerButtons(); render(); });
   $('#speedBtn').addEventListener('click', cycleSpeed);
   bindMedia();
+  bindTags();
   bindShorts();
 
   // Add a podcast: search by name, paste a feed link or an Apple Podcasts link, or import an OPML list

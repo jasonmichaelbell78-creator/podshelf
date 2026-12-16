@@ -11,7 +11,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="styles.css?v=19">
+<link rel="stylesheet" href="styles.css?v=20">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -134,9 +134,14 @@
         <option value="25">25</option><option value="50">50 (recommended)</option>
       </select>
     </label>
-    <label class="field"><span>Interests for suggestions (comma separated)</span>
-      <input id="sInterests" type="text" placeholder="e.g. comedy podcast, true crime, NFL">
-    </label>
+    <div class="field"><span>Topics for your "For you" suggestions</span>
+      <div class="tag-box" id="tagBox">
+        <span id="tagList"></span>
+        <input id="tagInput" type="text" placeholder="Type a topic, press Enter" autocomplete="off" enterkeyhint="done" aria-label="Add a topic">
+      </div>
+      <input id="sInterests" type="hidden">
+      <div id="tagSuggest" class="tag-suggest"></div>
+    </div>
     <label class="field"><span>Feed helper link (optional, for podcast hosts that block web apps)</span>
       <input id="sProxy" type="text" autocomplete="off" spellcheck="false" placeholder="https://your-helper.workers.dev/?url=">
     </label>
@@ -194,6 +199,6 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="app.js?v=19"></script>
+<script src="app.js?v=20"></script>
 </body>
 </html>
