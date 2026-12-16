@@ -709,7 +709,7 @@ function sameEpisode(a, b) {
 function markDupes() {
   const yt = Object.values(lib.episodes).filter(e => e.src !== 'rss').sort((a, b) => a.at - b.at);
   const feedEps = Object.values(lib.episodes).filter(e => e.src === 'rss');
-  const win = 3 * 864e5;
+  const win = 14 * 864e5; // some shows post to YouTube a week before or after the feed
   const inWindow = (at, w, fn) => {
     let lo = 0, hi = yt.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (yt[mid].at < at - w) lo = mid + 1; else hi = mid; }
     for (let i = lo; i < yt.length && yt[i].at <= at + w; i++) if (fn(yt[i])) return yt[i];
