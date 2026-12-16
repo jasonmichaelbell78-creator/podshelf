@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 43; // bumped on every release; must match version.json
+const APP_VERSION = 44; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -574,7 +574,9 @@ const normName = t => (t || '').toLowerCase().replace(/&amp;/g, '&').replace(/\b
 async function findAudioTwins() {
   if (DEMO) return;
   const now = Date.now();
-  if (now - (lib.twinsAt || 0) < 20 * 3600e3) return;
+  // v2 rules: retry earlier misses once
+  if ((lib.twinsVer || 1) < 2) { lib.twinsVer = 2; lib.twinsAt = 0; lib.twinMiss = {}; }
+  if (now - (lib.twinsAt || 0) < 6 * 3600e3) return;
   lib.twinsAt = now; lib.twinMiss = lib.twinMiss || {};
   buildTypeGuess();
   // Shows already paired with a feed you follow: that feed is their audio version.
@@ -591,7 +593,8 @@ async function findAudioTwins() {
       const n = normName(name);
       const hit = res.find(r => normName(r.title) === n) || res.find(r => n.length > 5 && (normName(r.title).includes(n) || n.includes(normName(r.title))) && normName(r.title).length > 5);
       if (!hit) { lib.twinMiss[c.id] = now; return; }
-      const exact = normName(hit.title) === n;
+      // "Locked On Grizzlies" matches "Locked On Grizzlies - Daily Podcast On The Memphis Grizzlies"
+      const exact = normName(hit.title) === n || (n.length > 8 && normName(hit.title).startsWith(n));
       let f = null, blocked = false;
       try { f = await verifyFeed(hit.url); } catch (e) { blocked = /blocks web apps/.test(e.message || ''); }
       // A host that blocks web apps still works in the car (a phone app isn't blocked), so trust an exact name match.
