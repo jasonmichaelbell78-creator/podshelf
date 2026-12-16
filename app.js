@@ -471,15 +471,17 @@ function filtered() {
   const arr = Object.values(lib.episodes).filter(e => {
     const ch = lib.channels[e.ch];
     const chOn = ch && ch.included !== false && ch.subscribed !== false;
+    // Favorites tab: a feed of your favorite shows' episodes, plus any single episodes you starred.
     const favTab = ui.kind === 'favorites';
-    if (favTab && !st.fav[e.id]) return false;
-    if (!chOn && !favTab && !(ui.show === 'saved' && st.saved[e.id])) return false;
+    const starred = !!st.fav[e.id];
+    if (favTab && !starred && !(chOn && isFavShow(e.ch))) return false;
+    if (!chOn && !(favTab && starred) && !(ui.show === 'saved' && st.saved[e.id])) return false;
     if (e.live === 'upcoming' || e.dup) return false;
     if (ui.channel && e.ch !== ui.channel) return false;
     const isShort = e.src !== 'rss' && e.dur != null && e.dur > 0 && e.dur <= 180 && e.live !== 'live';
     if (ui.kind === 'shorts') { if (!isShort || !chOn) return false; }
     else if (!favTab && ui.kind !== 'all' && chOn && showType(e.ch) !== ui.kind) return false;
-    if (ui.kind !== 'shorts' && !favTab && minLen && e.live !== 'live' && e.dur != null && e.dur < minLen) return false;
+    if (ui.kind !== 'shorts' && !(favTab && starred) && minLen && e.live !== 'live' && e.dur != null && e.dur < minLen) return false;
     if (now - e.at > maxAge) return false;
     const w = !!st.watched[e.id];
     if (ui.show === 'unwatched' && w) return false;
@@ -607,7 +609,7 @@ function cardHtml(e) {
 function render() {
   buildTypeGuess();
   document.querySelectorAll('#kindSeg button').forEach(b => b.classList.toggle('on', b.dataset.kind === ui.kind));
-  $('#fLen').closest('label').hidden = ui.kind === 'shorts' || ui.kind === 'favorites'; // the Length filter doesn't apply to Shorts
+  $('#fLen').closest('label').hidden = ui.kind === 'shorts'; // the Length filter doesn't apply to Shorts
   const hasLib = Object.keys(lib.episodes).length > 0;
   $('#setupCard').hidden = !!settings.clientId || DEMO;
   const items = filtered();
@@ -642,12 +644,8 @@ function render() {
   }
   if (items.length > shown) html += `<button class="btn more" data-act="more">Show more (${items.length - shown} left)</button>`;
   list.classList.toggle('shorts-grid', ui.kind === 'shorts');
-  if (ui.kind === 'favorites') {
-    const favShows = Object.keys(st.favShows).filter(id => isFavShow(id) && lib.channels[id] && lib.channels[id].subscribed !== false)
-      .map(id => lib.channels[id]).sort((a, b) => a.title.localeCompare(b.title));
-    const chips = favShows.length ? `<div class="fav-shows"><h3>Favorite shows</h3><div class="chips">${favShows.map(c => `<button type="button" class="chip" data-gochannel="${esc(c.id)}">${c.thumb ? `<img src="${esc(c.thumb)}" alt="">` : ''}${esc(c.title)}</button>`).join('')}</div></div>` : '';
-    const head = `${chips}<h3 class="fav-head">Favorite episodes</h3>`;
-    html = head + (items.length ? html : `<div class="empty"><b>No favorite episodes yet</b>Tap ☆ on any episode, video or Short to add it here.${favShows.length ? '' : ' Star whole shows in Shows.'}</div>`);
+  if (ui.kind === 'favorites' && !items.length) {
+    html = `<div class="empty"><b>Nothing in Favorites yet</b>Star whole shows in Shows, or tap ☆ on any episode, video or Short.</div>`;
   }
   lastItems = items;
   list.innerHTML = html;
@@ -1329,8 +1327,6 @@ function bind() {
   let qt; $('#q').addEventListener('input', ev => { clearTimeout(qt); qt = setTimeout(() => { ui.q = ev.target.value; shown = PAGE; render(); }, 150); });
 
   $('#list').addEventListener('click', ev => {
-    const gc = ev.target.closest('[data-gochannel]');
-    if (gc) { ui.kind = 'all'; ui.channel = gc.dataset.gochannel; $('#fChannel').value = ''; fillChannelFilter(); $('#fChannel').value = ui.channel; shown = PAGE; saveUi(); render(); window.scrollTo({ top: 0 }); return; }
     const b = ev.target.closest('[data-act]'); if (!b) return;
     if (b.dataset.act === 'more') { shown += PAGE; render(); return; }
     const id = b.closest('[data-id]').dataset.id;
