@@ -1,7 +1,10 @@
 'use strict';
 
 /* ---------- Constants and storage ---------- */
-const SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
+const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata'; // a hidden app-only folder in your Drive
+const SCOPE = YT_SCOPE + ' ' + DRIVE_SCOPE;
+const CLOUD_FILE = 'podshelf-state.json';
 const API = 'https://www.googleapis.com/youtube/v3/';
 const PAGE = 60;            // episodes rendered per "page"
 const MAX_EPISODES = 4000;  // library cap kept on this device
@@ -17,7 +20,8 @@ const store = {
 
 const settings = Object.assign({ clientId: '', perChannel: 15, interests: '' }, store.get('settings', {}));
 let lib = Object.assign({ channels: {}, episodes: {}, lastSync: 0, quotaDay: '', quotaUsed: 0 }, store.get('lib', {}));
-let st = Object.assign({ watched: {}, saved: {}, progress: {}, hiddenRec: {} }, store.get('state', {}));
+// watched/saved hold "turned on" times; unwatched/unsaved hold "turned off" times, so devices can merge correctly.
+let st = Object.assign({ watched: {}, saved: {}, unwatched: {}, unsaved: {}, progress: {}, hiddenRec: {}, showPrefs: {}, savedMeta: {} }, store.get('state', {}));
 let recs = store.get('recs', { items: [], at: 0 });
 let auth = store.get('auth', { token: null, exp: 0 });
 const ui = Object.assign({ q: '', show: 'all', channel: '', len: 'noshorts', posted: 'all', sort: 'new' }, store.get('ui', {}));
@@ -25,7 +29,7 @@ let shown = PAGE;
 let syncing = false;
 
 const saveLib = () => store.set('lib', lib);
-const saveState = () => store.set('state', st);
+const saveState = () => { store.set('state', st); cloudDirty(); };
 const saveUi = () => { const { q, ...rest } = ui; store.set('ui', rest); };
 
 /* ---------- Helpers ---------- */
@@ -71,7 +75,7 @@ async function pool(items, n, fn) {
 
 /* ---------- Google sign-in ---------- */
 let tokenClient = null, tokenClientId = '';
-const tokenValid = () => !!auth.token && Date.now() < auth.exp;
+const tokenValid = () => !!auth.token && Date.now() < auth.exp && store.get('scopes', '') === SCOPE;
 function waitForGIS() {
   const ready = () => window.google && google.accounts && google.accounts.oauth2;
   if (ready()) return Promise.resolve();
@@ -94,15 +98,19 @@ async function getToken() {
   return new Promise((res, rej) => {
     tokenClient.callback = r => {
       if (r.error) return rej(new Error('Sign-in failed: ' + (r.error_description || r.error)));
-      auth = { token: r.access_token, exp: Date.now() + (Number(r.expires_in) || 3600) * 1000 - 60000 };
-      store.set('auth', auth); store.set('everSigned', true);
+      let drive = false;
+      try { drive = google.accounts.oauth2.hasGrantedAllScopes(r, DRIVE_SCOPE); } catch {}
+      auth = { token: r.access_token, exp: Date.now() + (Number(r.expires_in) || 3600) * 1000 - 60000, drive };
+      store.set('auth', auth); store.set('everSigned', true); store.set('scopes', SCOPE);
+      if (!drive) toast('Drive access was not allowed, so watched and saved lists will stay on this device.', 6000);
       res(auth.token);
     };
     tokenClient.error_callback = e => rej(new Error(
       e && e.type === 'popup_closed' ? 'The sign-in window was closed.' :
       e && e.type === 'popup_failed_to_open' ? 'Your browser blocked the sign-in window. Allow pop-ups for this site.' :
       'Sign-in was cancelled.'));
-    tokenClient.requestAccessToken({ prompt: store.get('everSigned', false) ? '' : 'consent' });
+    const sameScopes = store.get('scopes', '') === SCOPE;
+    tokenClient.requestAccessToken({ prompt: store.get('everSigned', false) && sameScopes ? '' : 'consent' });
   });
 }
 function signOut() {
@@ -111,6 +119,93 @@ function signOut() {
   }
   auth = { token: null, exp: 0 }; store.del('auth'); store.del('everSigned');
   toast('Signed out. Your library stays on this device.');
+}
+
+/* ---------- Cross-device sync (hidden file in your Google Drive) ---------- */
+let cloudTimer = null, cloudBusy = false, cloudPending = false;
+const later = (a, b) => (a || 0) > (b || 0);
+
+function cloudDirty() {
+  if (DEMO) return;
+  cloudPending = true;
+  clearTimeout(cloudTimer);
+  cloudTimer = setTimeout(() => { if (tokenValid() && auth.drive) cloudSync().catch(() => {}); }, 4000);
+}
+
+async function driveFetch(url, opts = {}) {
+  const token = await getToken();
+  const r = await fetch(url, { ...opts, headers: { Authorization: 'Bearer ' + token, ...(opts.headers || {}) } });
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    let msg = (j.error && j.error.message) || `Drive error ${r.status}`;
+    if (/has not been used|is disabled/i.test(msg)) msg = 'Google Drive API is not enabled in your Google Cloud project.';
+    const e = new Error(msg); e.status = r.status; throw e;
+  }
+  return r;
+}
+
+function cloudPayload() {
+  const savedMeta = {};
+  for (const id in st.saved) { const e = lib.episodes[id] || st.savedMeta[id]; if (e) savedMeta[id] = { id: e.id, ch: e.ch, chTitle: e.chTitle || (lib.channels[e.ch] && lib.channels[e.ch].title) || '', title: e.title, at: e.at, dur: e.dur, live: e.live || '' }; }
+  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, savedMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0 };
+}
+
+// Merge another device's state into ours: for each item, the most recent change wins.
+function mergeState(c) {
+  if (!c || typeof c !== 'object') return;
+  const pairs = [['watched', 'unwatched'], ['saved', 'unsaved']];
+  for (const [on, off] of pairs) {
+    const ids = new Set([...Object.keys(st[on]), ...Object.keys(st[off]), ...Object.keys(c[on] || {}), ...Object.keys(c[off] || {})]);
+    for (const id of ids) {
+      const onT = Math.max(st[on][id] || 0, (c[on] || {})[id] || 0);
+      const offT = Math.max(st[off][id] || 0, (c[off] || {})[id] || 0);
+      if (onT > offT) { st[on][id] = onT; delete st[off][id]; } else { st[off][id] = offT; delete st[on][id]; }
+    }
+  }
+  for (const [id, p] of Object.entries(c.progress || {})) if (!st.progress[id] || later(p.at, st.progress[id].at)) st.progress[id] = p;
+  for (const [id, t] of Object.entries(c.hiddenRec || {})) if (!st.hiddenRec[id]) st.hiddenRec[id] = t;
+  for (const [id, p] of Object.entries(c.showPrefs || {})) if (!st.showPrefs[id] || later(p.at, st.showPrefs[id].at)) st.showPrefs[id] = p;
+  for (const [id, p] of Object.entries(st.showPrefs)) if (lib.channels[id]) lib.channels[id].included = p.on;
+  for (const [id, m] of Object.entries(c.savedMeta || {})) {
+    st.savedMeta[id] = m;
+    if (st.saved[id] && !lib.episodes[id]) lib.episodes[id] = { ...m };
+  }
+  for (const id of Object.keys(st.savedMeta)) if (!st.saved[id]) delete st.savedMeta[id];
+  if (later(c.interestsAt, settings.interestsAt)) { settings.interests = c.interests || ''; settings.interestsAt = c.interestsAt; store.set('settings', settings); }
+  // keep tombstones from growing forever
+  const cutoff = Date.now() - 180 * 864e5;
+  for (const m of ['unwatched', 'unsaved']) for (const [id, t] of Object.entries(st[m])) if (t < cutoff) delete st[m][id];
+}
+
+async function cloudSync() {
+  if (DEMO || !auth.drive || !tokenValid()) return;
+  if (cloudBusy) { cloudPending = true; return; }
+  cloudBusy = true; cloudPending = false;
+  try {
+    const q = encodeURIComponent(`name='${CLOUD_FILE}'`);
+    const list = await (await driveFetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id,modifiedTime)&orderBy=modifiedTime desc`)).json();
+    let fileId = list.files && list.files[0] && list.files[0].id;
+    if (fileId) {
+      const remote = await (await driveFetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`)).json().catch(() => null);
+      mergeState(remote);
+    }
+    store.set('state', st); saveLib();
+    const body = JSON.stringify(cloudPayload());
+    if (fileId) {
+      await driveFetch(`https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body });
+    } else {
+      const boundary = 'ps' + Math.random().toString(36).slice(2);
+      const multi = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: CLOUD_FILE, parents: ['appDataFolder'] })}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${boundary}--`;
+      await driveFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body: multi });
+    }
+    store.set('cloudAt', Date.now());
+    fillChannelFilter(); render(); updatePlayerButtons();
+  } catch (e) {
+    console.error(e); toast('Cross-device sync: ' + (e.message || e), 6000);
+  } finally {
+    cloudBusy = false;
+    if (cloudPending) cloudDirty();
+  }
 }
 
 /* ---------- YouTube API ---------- */
@@ -141,6 +236,8 @@ async function sync() {
   syncing = true; $('#syncBtn').disabled = true; setStatus('Signing in…');
   try {
     await getToken();
+    setStatus('Syncing your other devices…');
+    await cloudSync();
 
     // 1. Subscriptions
     const subs = []; let pageToken = '';
@@ -157,7 +254,8 @@ async function sync() {
     const subIds = new Set(subs.map(s => s.id));
     for (const s of subs) {
       const prev = lib.channels[s.id];
-      lib.channels[s.id] = { ...s, included: prev ? prev.included !== false : true, subscribed: true };
+      const pref = st.showPrefs[s.id];
+      lib.channels[s.id] = { ...s, included: pref ? pref.on : (prev ? prev.included !== false : true), subscribed: true };
     }
     for (const id in lib.channels) if (!subIds.has(id)) lib.channels[id].subscribed = false;
 
@@ -202,6 +300,7 @@ async function sync() {
     lib.lastSync = Date.now();
     saveLib();
     fillChannelFilter(); render(); idleStatus();
+    await cloudSync();
     toast(`Synced ${ids.length} shows.`);
     loadRecs(false).catch(() => {});
   } catch (e) {
@@ -330,9 +429,16 @@ function fillChannelFilter() {
 }
 
 /* ---------- Watched / saved ---------- */
-function toggleSaved(id) { if (st.saved[id]) delete st.saved[id]; else st.saved[id] = Date.now(); saveState(); }
+function toggleSaved(id) {
+  const now = Date.now();
+  if (st.saved[id]) { delete st.saved[id]; delete st.savedMeta[id]; st.unsaved[id] = now; }
+  else { st.saved[id] = now; delete st.unsaved[id]; }
+  saveState();
+}
 function setWatched(id, on) {
-  if (on) { st.watched[id] = Date.now(); } else { delete st.watched[id]; delete st.progress[id]; }
+  const now = Date.now();
+  if (on) { st.watched[id] = now; delete st.unwatched[id]; }
+  else { delete st.watched[id]; st.unwatched[id] = now; if (st.progress[id]) st.progress[id] = { t: 0, d: st.progress[id].d, at: now }; }
   saveState();
 }
 
@@ -382,13 +488,14 @@ async function play(id) {
 }
 function onPlayerState(ev) {
   if (ev.data === YT.PlayerState.PLAYING) {
-    clearInterval(tick); tick = setInterval(saveProgress, 10000);
+    clearInterval(tick); tick = setInterval(() => saveProgress(false), 10000);
   } else {
-    clearInterval(tick); saveProgress();
+    clearInterval(tick); saveProgress(true);
   }
   if (ev.data === YT.PlayerState.ENDED && current) { setWatched(current.id, true); updatePlayerButtons(); render(); }
 }
-function saveProgress() {
+// push=false while playing (saves locally every 10s); push=true on pause/close sends it to other devices.
+function saveProgress(push = true) {
   if (!player || !current || typeof player.getCurrentTime !== 'function') return;
   let t = 0, d = 0;
   try {
@@ -397,8 +504,8 @@ function saveProgress() {
   } catch { return; }
   if (t < 5) return;
   st.progress[current.id] = { t, d, at: Date.now() };
-  if (d && t / d > 0.95) st.watched[current.id] = st.watched[current.id] || Date.now();
-  saveState();
+  if (d && t / d > 0.95 && !st.watched[current.id]) { st.watched[current.id] = Date.now(); delete st.unwatched[current.id]; }
+  if (push) saveState(); else { store.set('state', st); cloudPending = true; }
 }
 function closePlayer() {
   saveProgress(); clearInterval(tick);
@@ -539,7 +646,7 @@ function bind() {
     const oldInterests = settings.interests;
     settings.interests = $('#sInterests').value.trim();
     store.set('settings', settings);
-    if (oldInterests !== settings.interests) { recs.at = 0; store.set('recs', recs); renderRecs(); }
+    if (oldInterests !== settings.interests) { settings.interestsAt = Date.now(); store.set('settings', settings); cloudDirty(); recs.at = 0; store.set('recs', recs); renderRecs(); }
     render(); idleStatus();
   });
   $('#signOut').addEventListener('click', () => { signOut(); $('#settingsDlg').close(); });
@@ -584,22 +691,25 @@ function bind() {
   $('#showsQ').addEventListener('input', renderShows);
   $('#showsList').addEventListener('change', ev => {
     const cb = ev.target.closest('input[data-ch]'); if (!cb) return;
-    lib.channels[cb.dataset.ch].included = cb.checked; showsChanged = true;
+    lib.channels[cb.dataset.ch].included = cb.checked; st.showPrefs[cb.dataset.ch] = { on: cb.checked, at: Date.now() }; showsChanged = true;
   });
-  const setAll = on => { $('#showsList').querySelectorAll('input[data-ch]').forEach(cb => { cb.checked = on; lib.channels[cb.dataset.ch].included = on; }); showsChanged = true; };
+  const setAll = on => { const now = Date.now(); $('#showsList').querySelectorAll('input[data-ch]').forEach(cb => { cb.checked = on; lib.channels[cb.dataset.ch].included = on; st.showPrefs[cb.dataset.ch] = { on, at: now }; }); showsChanged = true; };
   $('#showsAll').addEventListener('click', () => setAll(true));
   $('#showsNone').addEventListener('click', () => setAll(false));
   $('#showsDlg').addEventListener('close', () => {
     if (!showsChanged) return;
-    saveLib(); fillChannelFilter(); shown = PAGE; render();
+    saveLib(); saveState(); fillChannelFilter(); shown = PAGE; render();
     const missing = Object.values(lib.channels).some(c => c.included !== false && c.subscribed !== false && !Object.values(lib.episodes).some(e => e.ch === c.id));
     if (missing && !DEMO) toast('Tap Sync to load episodes for shows you just turned on.');
   });
 
   document.querySelectorAll('.tabbar [data-view]').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
 
-  document.addEventListener('visibilitychange', () => { if (document.hidden) saveProgress(); });
-  window.addEventListener('pagehide', saveProgress);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { saveProgress(true); if (cloudPending && tokenValid() && auth.drive) cloudSync().catch(() => {}); }
+    else if (tokenValid() && auth.drive && Date.now() - store.get('cloudAt', 0) > 60e3) cloudSync().catch(() => {});
+  });
+  window.addEventListener('pagehide', () => saveProgress(true));
 }
 
 /* ---------- Demo data (open with ?demo to preview without signing in) ---------- */
@@ -633,7 +743,11 @@ fillChannelFilter();
 render();
 renderRecs();
 idleStatus();
-if (!DEMO && settings.clientId && tokenValid() && Date.now() - lib.lastSync > 30 * 60e3) sync();
+if (!DEMO && settings.clientId && tokenValid()) {
+  if (Date.now() - lib.lastSync > 30 * 60e3) sync(); else cloudSync().catch(() => {});
+} else if (!DEMO && settings.clientId && lib.lastSync && store.get('scopes', '') !== SCOPE) {
+  setTimeout(() => toast('New: watched and saved lists can now sync across devices. Tap Sync and allow Google Drive access.', 8000), 800);
+}
 setInterval(idleStatus, 60e3);
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {

@@ -2,7 +2,7 @@
 
 Podshelf is a small web app (PWA) that pulls your YouTube subscriptions, shows every episode in one clean list you can sort and filter, plays them in the embedded YouTube player, remembers where you stopped, and keeps suggestions in their own panel.
 
-Everything runs in your browser. Your library, watched list and saved list live on each device you use (phone and laptop keep their own copies).
+Everything runs in your browser. Your watched list, saved list, resume spots, show picks and interests sync across your devices through a small hidden file in your own Google Drive (an app-only folder you won't see in Drive, and Podshelf can't see your other Drive files).
 
 Setup takes about 20 minutes, once. Two parts: put the app online, then let it talk to Google.
 
@@ -33,6 +33,7 @@ Google renames these menus now and then, so the labels may differ slightly.
 1. Go to **console.cloud.google.com** and sign in with the Google account that has your YouTube subscriptions.
 2. Top bar project picker → **New project**. Name it `Podshelf`. Create, then make sure it's selected.
 3. Search bar → **YouTube Data API v3** → **Enable**.
+4. Search bar → **Google Drive API** → **Enable**. (This is what keeps your phone, tablet and laptop in step.)
 
 ### B. Set up the sign-in screen
 1. Left menu → **APIs & Services → OAuth consent screen** (may be called **Google Auth Platform**). Click **Get started** if asked.
@@ -56,7 +57,7 @@ New origins can take a few minutes to start working.
 
 1. Open your app link.
 2. Paste the Client ID into the setup card → **Save** → **Sync**.
-3. A Google window opens. You'll see **"Google hasn't verified this app."** That's expected for your own testing app: click **Continue**, then allow read-only YouTube access.
+3. A Google window opens. You'll see **"Google hasn't verified this app."** That's expected for your own testing app: click **Continue**, then allow read-only YouTube access and the Podshelf app-data folder in Drive.
 4. Your subscriptions load. Open **Shows** and untick any channels that aren't podcasts.
 
 ### Install it as an app
@@ -89,6 +90,8 @@ Settings shows a rough count for the day.
 | "Error 400: redirect_uri_mismatch" or "origin not allowed" | The origin in Google Cloud doesn't exactly match. It must be `https://YOUR-NAME.github.io` with no path or trailing slash. Wait 5 minutes after changing it. |
 | "Access blocked: app has not completed verification" | Your Gmail isn't on the Test users list (Part 2B step 3). |
 | "YouTube Data API v3 is not enabled" | Part 2A step 3. |
+| "Google Drive API is not enabled" | Part 2A step 4. Then tap Sync again. |
+| Watched/saved not matching on another device | Open the app on that device and tap Sync. Changes go up a few seconds after you make them, and when you pause or leave the app. |
 | Sign-in window doesn't open | Allow pop-ups for the site. On iPhone, if the home-screen app won't open it, sign in once from Safari. |
 | "Daily YouTube API limit reached" | Wait until midnight Pacific, or lower "Episodes to check per show" and refresh suggestions less. |
 
