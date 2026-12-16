@@ -1048,24 +1048,60 @@ async function loadRecs(force) {
   }
   const btn = $('#recsRefresh'); btn.disabled = true; btn.textContent = 'Loading…';
   try {
-    const items = [], seenVid = new Set(), perChan = {};
-    for (const qq of queries) {
-      const j = await api('search', { part: 'snippet', type: 'video', q: qq.q, videoDuration: 'long', maxResults: 15, order: 'relevance' }, 100);
-      let n = 0;
-      for (const it of j.items || []) {
-        const vid = it.id && it.id.videoId, sn = it.snippet; if (!vid || !sn) continue;
-        if (seenVid.has(vid) || lib.channels[sn.channelId] && lib.channels[sn.channelId].subscribed !== false) continue;
-        if (st.hiddenRec[sn.channelId] || (perChan[sn.channelId] || 0) >= 2) continue;
-        seenVid.add(vid); perChan[sn.channelId] = (perChan[sn.channelId] || 0) + 1;
-        items.push({ id: vid, ch: sn.channelId, chTitle: decodeHtml(sn.channelTitle), title: decodeHtml(sn.title), at: Date.parse(sn.publishedAt) || 0, why: qq.why });
-        if (++n >= 5) break;
-      }
-    }
-    recs = { items, at: Date.now() }; store.set('recs', recs); saveLib();
+    recs = { items: [], at: Date.now(), queries: queries.map(q => ({ ...q, token: '' })) };
+    recsAuto = 0;
+    for (const qq of recs.queries) await fetchRecPage(qq);
+    store.set('recs', recs); saveLib();
     renderRecs();
   } catch (e) {
     console.error(e); toast(e.message || String(e), 6000); renderRecs();
   } finally { btn.disabled = false; btn.textContent = 'Refresh'; }
+}
+// One page of results for one suggestion search (100 of the 10,000 daily units). Keeps the page token for "more".
+async function fetchRecPage(qq) {
+  const j = await api('search', { part: 'snippet', type: 'video', q: qq.q, videoDuration: 'long', maxResults: 25, order: 'relevance', pageToken: qq.token || '' }, 100);
+  qq.token = j.nextPageToken || ''; qq.done = !qq.token;
+  const seen = new Set(recs.items.map(r => r.id)), perChan = {};
+  for (const r of recs.items) perChan[r.ch] = (perChan[r.ch] || 0) + 1;
+  let n = 0;
+  for (const it of j.items || []) {
+    const vid = it.id && it.id.videoId, sn = it.snippet; if (!vid || !sn) continue;
+    if (seen.has(vid) || lib.channels[sn.channelId] && lib.channels[sn.channelId].subscribed !== false) continue;
+    if (st.hiddenRec[sn.channelId] || (perChan[sn.channelId] || 0) >= 2) continue;
+    seen.add(vid); perChan[sn.channelId] = (perChan[sn.channelId] || 0) + 1;
+    recs.items.push({ id: vid, ch: sn.channelId, chTitle: decodeHtml(sn.channelTitle), title: decodeHtml(sn.title), at: Date.parse(sn.publishedAt) || 0, why: qq.why });
+    if (++n >= 12) break;
+  }
+  return n;
+}
+// Scrolling to the bottom loads more: the next page of current searches, or one of your other topics.
+let recsBusy = false, recsAuto = 0;
+async function loadMoreRecs() {
+  if (recsBusy || DEMO || !tokenValid()) return;
+  recsBusy = true; const more = $('#recsMoreBtn'); if (more) { more.disabled = true; more.textContent = 'Loading…'; }
+  try {
+    recs.queries = recs.queries || [];
+    const used = new Set(recs.queries.map(q => q.q.toLowerCase()));
+    const fresh = settings.interests.split(',').map(x => x.trim()).filter(t => t && !used.has(t.toLowerCase()));
+    if (fresh.length) recs.queries.push({ q: fresh[0], why: `Your topic: ${fresh[0]}`, token: '' });
+    const todo = recs.queries.filter(q => !q.done).slice(-2);
+    if (!todo.length) { recs.end = true; renderRecs(); return; }
+    let added = 0;
+    for (const qq of todo) added += await fetchRecPage(qq);
+    if (!added && recs.queries.every(q => q.done)) recs.end = true;
+    store.set('recs', recs); renderRecs();
+  } catch (e) { toast(e.message || String(e), 6000); renderRecs(); }
+  finally { recsBusy = false; }
+}
+let recsObserver = null;
+function watchRecsBottom() {
+  const el = $('#recsMore'); if (!el || !('IntersectionObserver' in window)) return;
+  if (recsObserver) recsObserver.disconnect();
+  recsObserver = new IntersectionObserver(es => {
+    // Load up to 4 more pages automatically per refresh; after that, the button asks first (each page uses API units).
+    if (es.some(x => x.isIntersecting) && recsAuto < 4 && !recsBusy) { recsAuto++; loadMoreRecs(); }
+  }, { rootMargin: '200px' });
+  recsObserver.observe(el);
 }
 function decodeHtml(s) { const t = document.createElement('textarea'); t.innerHTML = s || ''; return t.value; }
 function renderRecs(note) {
@@ -1086,7 +1122,11 @@ function renderRecs(note) {
         <div class="rec-sub">${esc(r.chTitle)}${r.at ? ' · ' + esc(ago(r.at)) : ''}</div>
         <div class="rec-links"><a href="https://www.youtube.com/channel/${encodeURIComponent(r.ch)}" target="_blank" rel="noopener">Channel ↗</a><button data-act="rhide">Not for me</button></div>
       </div></div>`).join('')}
-    </section>`).join('') + (recs.at ? `<p class="muted">Updated ${esc(ago(recs.at))}</p>` : '');
+    </section>`).join('') + (recs.at ? `<p class="muted">${items.length} suggestions · updated ${esc(ago(recs.at))}</p>` : '') +
+    (recs.end ? '<p class="muted">That\'s everything for these topics. Add more topics in Settings, or tap Refresh.</p>'
+      : `<div id="recsMore" class="recs-more"><button id="recsMoreBtn" type="button" class="btn small">More suggestions</button></div>`);
+  const mb = $('#recsMoreBtn'); if (mb) mb.addEventListener('click', loadMoreRecs);
+  watchRecsBottom();
 }
 
 /* ---------- Topic tags (Settings) ---------- */

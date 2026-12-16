@@ -319,3 +319,4 @@ body.noscroll { overflow: hidden; }
 .tag-suggest small { color: var(--muted); width: 100%; }
 .tag-add { border: 1px dashed var(--border); background: transparent; color: var(--text); border-radius: 999px; padding: 3px 10px; font-size: 13px; cursor: pointer; }
 .tag-add:hover { border-color: var(--accent); color: var(--accent); }
+.recs-more { display: flex; justify-content: center; padding: 8px 0 24px; }
