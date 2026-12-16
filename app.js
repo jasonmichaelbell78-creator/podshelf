@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 41; // bumped on every release; must match version.json
+const APP_VERSION = 42; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -21,13 +21,17 @@ const store = {
 
 // Built-in Google OAuth Client ID (not a secret; it only works from this site's address). Settings can override it.
 const DEFAULT_CLIENT_ID = '296233777009-5fr0p8fmjurhm2jbbmcbu4fg37e8o0va.apps.googleusercontent.com';
-const settings = Object.assign({ clientId: '', perChannel: 50, interests: '' }, store.get('settings', {}));
+const DISC_DEFAULTS = { finish: 2, partial: 0.5, skip: -1, star: 3, wordWeight: 0.5, decay: 2, fresh: 1, shuffle: 0.8, followAfter: 5, spacing: 90, maxAge: 30 };
+const settings = Object.assign({ clientId: '', perChannel: 50, interests: '', discSearches: 5, discWild: 5 }, store.get('settings', {}));
+settings.disc = Object.assign({}, DISC_DEFAULTS, settings.disc || {});
+const DK = k => Number(settings.disc[k]);
 // v2: check 50 uploads per channel (same API cost as 15) so YouTube and feed episodes line up for longer
 if ((settings.v || 1) < 2) { if (settings.perChannel === 15) settings.perChannel = 50; settings.v = 2; store.set('settings', settings); }
 if (!settings.clientId) settings.clientId = DEFAULT_CLIENT_ID;
 let lib = Object.assign({ channels: {}, episodes: {}, lastSync: 0, quotaDay: '', quotaUsed: 0 }, store.get('lib', {}));
+lib.disc = Object.assign({ items: {}, day: '', searches: 0, lastAt: 0, used: [] }, lib.disc || {});
 // watched/saved hold "turned on" times; unwatched/unsaved hold "turned off" times, so devices can merge correctly.
-let st = Object.assign({ watched: {}, saved: {}, unwatched: {}, unsaved: {}, progress: {}, hiddenRec: {}, showPrefs: {}, savedMeta: {}, feeds: {}, follows: {}, fav: {}, unfav: {}, favMeta: {}, favShows: {} }, store.get('state', {}));
+let st = Object.assign({ watched: {}, saved: {}, unwatched: {}, unsaved: {}, progress: {}, hiddenRec: {}, showPrefs: {}, savedMeta: {}, feeds: {}, follows: {}, fav: {}, unfav: {}, favMeta: {}, favShows: {}, taste: { ch: {}, w: {}, at: 0, fin: {}, asked: {} } }, store.get('state', {}));
 let recs = store.get('recs', { items: [], at: 0 });
 let auth = store.get('auth', { token: null, exp: 0 });
 const ui = Object.assign({ q: '', kind: 'all', show: 'all', channel: '', len: 'noshorts', posted: 'all', sort: 'new' }, store.get('ui', {}));
@@ -160,7 +164,7 @@ function cloudPayload() {
   const savedMeta = {}, favMeta = {};
   for (const id in st.saved) { const e = lib.episodes[id] || st.savedMeta[id]; if (e) savedMeta[id] = metaOf(e); }
   for (const id in st.fav) { const e = lib.episodes[id] || st.favMeta[id]; if (e) favMeta[id] = metaOf(e); }
-  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, fav: st.fav, unfav: st.unfav, favShows: st.favShows, favMeta, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, feeds: st.feeds, follows: st.follows, savedMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0 };
+  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, fav: st.fav, unfav: st.unfav, favShows: st.favShows, favMeta, taste: st.taste, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, feeds: st.feeds, follows: st.follows, savedMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0 };
 }
 
 // Merge another device's state into ours: for each item, the most recent change wins.
@@ -190,6 +194,7 @@ function mergeState(c) {
   for (const [id, m] of Object.entries(c.favMeta || {})) { st.favMeta[id] = m; if (st.fav[id] && !lib.episodes[id]) lib.episodes[id] = { ...m }; }
   for (const id of Object.keys(st.favMeta)) if (!st.fav[id]) delete st.favMeta[id];
   for (const [id, f] of Object.entries(c.favShows || {})) if (!st.favShows[id] || later(f.at, st.favShows[id].at)) st.favShows[id] = f;
+  if (c.taste && later(c.taste.at, st.taste.at)) st.taste = c.taste;
   if (later(c.interestsAt, settings.interestsAt)) { settings.interests = c.interests || ''; settings.interestsAt = c.interestsAt; store.set('settings', settings); }
   // keep tombstones from growing forever
   const cutoff = Date.now() - 180 * 864e5;
@@ -305,6 +310,7 @@ async function sync() {
     await cloudSync();
     toast(`Synced ${ids.length} shows.`);
     loadRecs(false).catch(() => {});
+    refreshDiscover(false).catch(() => {});
   } catch (e) {
     console.error(e); toast(e.message || String(e), 6000); idleStatus();
   } finally {
@@ -465,6 +471,7 @@ function setShowType(id, type) {
 }
 
 function filtered() {
+  if (ui.kind === 'discover') return discoverFeed();
   const q = ui.q.trim().toLowerCase();
   const minLen = LEN_MIN[ui.len] || 0;
   const maxAge = ui.posted === 'all' ? Infinity : Number(ui.posted) * 864e5;
@@ -548,13 +555,141 @@ function ytThumbFallback(img) {
 // YouTube answers a missing full-HD size with a tiny 120px gray image instead of an error; treat that as missing.
 function ytThumbCheck(img) { if (img.naturalWidth && img.naturalWidth <= 120 && Number(img.dataset.step) < 3) ytThumbFallback(img); }
 function shortCardHtml(e) {
-  const ch = lib.channels[e.ch] || { title: '' };
+  const ch = lib.channels[e.ch] || { title: e.chTitle || '' };
   return `<article class="short${st.watched[e.id] ? ' watched' : ''}" data-id="${esc(e.id)}">
     <button class="short-thumb" data-act="short" aria-label="Play ${esc(e.title)}">
       <img loading="lazy" src="https://i.ytimg.com/vi/${encodeURIComponent(e.id)}/oar2.jpg" alt="" onerror="if(!this.dataset.f){this.dataset.f=1;this.src='${thumbUrl(e.id)}'}else{this.classList.add('broken')}">
+      ${e.src === 'disc' ? `<span class="new-tag">${e.wild ? 'Wildcard' : 'New for you'}</span>` : ''}
       <span class="short-cap"><b>${esc(e.title)}</b><small>${esc(ch.title)} · ${esc(ago(e.at))}</small></span>
     </button>
   </article>`;
+}
+
+/* ---------- Discover: a Shorts feed that learns from how you watch ---------- */
+// Scores per channel and per title word. Finishing a Short adds points, a quick skip takes some away,
+// starring adds a lot. Everything fades by about 2% a day, so old tastes drift out on their own.
+function decayTaste() {
+  const T = st.taste, now = Date.now();
+  const days = T.at ? (now - T.at) / 864e5 : 0;
+  if (days > 0.04) {
+    const k = Math.pow(1 - DK('decay') / 100, days);
+    for (const m of [T.ch, T.w]) for (const key in m) { m[key] *= k; if (Math.abs(m[key]) < 0.05) delete m[key]; }
+  }
+  T.at = now;
+}
+function learn(e, pts) {
+  if (!e || !e.ch) return;
+  const T = st.taste; decayTaste();
+  T.ch[e.ch] = (T.ch[e.ch] || 0) + pts;
+  [...titleWords(e.title)].filter(w => w.length > 3 && !STOP.has(w)).slice(0, 6).forEach(w => { T.w[w] = (T.w[w] || 0) + pts * DK('wordWeight'); });
+  if (pts >= DK('finish') && pts > 0) { const a = (T.fin[e.ch] = (T.fin[e.ch] || []).filter(x => Date.now() - x < 14 * 864e5)); a.push(Date.now()); }
+  if (e.chTitle && !lib.channels[e.ch]) (T.names = T.names || {})[e.ch] = e.chTitle;
+  store.set('state', st); cloudPending = true;
+}
+const following = chId => (lib.channels[chId] && lib.channels[chId].subscribed !== false && lib.channels[chId].included !== false) ||
+  (st.follows['UU' + chId.slice(2)] && st.follows['UU' + chId.slice(2)].on);
+function discoverFeed() {
+  const T = st.taste, now = Date.now(), seen = new Set(), pool = [];
+  const add = e => { if (seen.has(e.id) || st.watched[e.id] || st.hiddenRec[e.ch]) return; if ((T.ch[e.ch] || 0) < -4) return; seen.add(e.id); pool.push(e); };
+  for (const e of Object.values(lib.episodes)) {
+    if (e.src === 'rss' || !e.dur || e.dur > 180 || e.live === 'live' || now - e.at > DK('maxAge') * 864e5) continue;
+    const c = lib.channels[e.ch]; if (!c || c.subscribed === false || c.included === false) continue;
+    add(e);
+  }
+  for (const e of Object.values(lib.disc.items)) add(e);
+  const score = e => {
+    let sc = (T.ch[e.ch] || 0);
+    for (const w of titleWords(e.title)) sc += (T.w[w] || 0) * DK('wordWeight');
+    const age = (now - e.at) / 864e5; sc += age < 2 ? DK('fresh') : age < 7 ? DK('fresh') / 2 : 0;
+    if (e.src === 'disc' && !e.wild) sc += 0.3;
+    return sc + Math.random() * DK('shuffle'); // a little shuffle so it never feels frozen
+  };
+  const wild = pool.filter(e => e.wild && !(T.ch[e.ch] > 0));
+  const main = pool.filter(e => !wild.includes(e)).map(e => [score(e), e]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+  wild.sort(() => Math.random() - 0.5);
+  const every = Number(settings.discWild) || 0, out = [];
+  for (let i = 0, wi = 0; i < main.length || (every && wi < wild.length && out.length < main.length + 10); ) {
+    if (every && out.length % every === every - 1 && wi < wild.length) out.push(wild[wi++]);
+    else if (i < main.length) out.push(main[i++]);
+    else break;
+  }
+  return out;
+}
+function discStatus() {
+  const n = Object.keys(st.taste.ch).length;
+  return n ? `learning from ${n} channels` : 'watch a few Shorts and it starts learning';
+}
+// A few YouTube searches a day (100 units each) bring in Shorts from channels you don't follow.
+async function refreshDiscover(force) {
+  if (DEMO || !tokenValid() || !(Number(settings.discSearches) > 0)) return;
+  const D = lib.disc;
+  if (D.day !== today()) { D.day = today(); D.searches = 0; D.used = []; }
+  if (D.searches >= Number(settings.discSearches)) return;
+  if (!force && Date.now() - D.lastAt < DK('spacing') * 60e3) return;
+  D.lastAt = Date.now();
+  decayTaste();
+  const T = st.taste, used = new Set(D.used);
+  const words = Object.entries(T.w).filter(([w, v]) => v > 0.4).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+  const tags = settings.interests.split(',').map(x => x.trim()).filter(Boolean);
+  const chans = Object.entries(T.ch).filter(([c, v]) => v > 1).sort((a, b) => b[1] - a[1]).map(([c]) => (lib.channels[c] || {}).title || (T.names || {})[c]).filter(Boolean);
+  // Main search: your strongest words (two at a time), then topics, then favorite channels' names
+  const mainQ = [words.slice(0, 2).join(' '), words.slice(2, 4).join(' '), ...tags, ...chans].filter(q => q && !used.has(q))[0];
+  // Wildcard: a topic or a weaker word you've shown some interest in, picked at random
+  const wildPool = [...tags, ...words.slice(4, 15)].filter(q => q && !used.has(q) && q !== mainQ);
+  const wildQ = Number(settings.discWild) ? wildPool[Math.floor(Math.random() * wildPool.length)] : '';
+  const runs = [[mainQ, false], [wildQ, true]].filter(([q]) => q).slice(0, Number(settings.discSearches) - D.searches);
+  for (const [q, wild] of runs) {
+    try {
+      const j = await api('search', { part: 'snippet', type: 'video', videoDuration: 'short', q, maxResults: 50, order: 'relevance', publishedAfter: new Date(Date.now() - 45 * 864e5).toISOString() }, 100);
+      D.searches++; D.used.push(q);
+      const found = (j.items || []).filter(it => it.id && it.id.videoId && it.snippet && !following(it.snippet.channelId) && !st.hiddenRec[it.snippet.channelId]);
+      const ids = found.map(it => it.id.videoId).filter(id => !D.items[id] && !lib.episodes[id]);
+      if (!ids.length) continue;
+      const v = await api('videos', { part: 'contentDetails', id: ids.join(','), maxResults: 50 });
+      const dur = Object.fromEntries((v.items || []).map(x => [x.id, parseDur(x.contentDetails.duration)]));
+      for (const it of found) {
+        const id = it.id.videoId, dd = dur[id]; if (!dd || dd > 180 || D.items[id]) continue;
+        D.items[id] = { id, src: 'disc', ch: it.snippet.channelId, chTitle: decodeHtml(it.snippet.channelTitle), title: decodeHtml(it.snippet.title), at: Date.parse(it.snippet.publishedAt) || Date.now(), dur: dd, live: '', why: q, wild };
+      }
+    } catch (e) { console.warn('Discover search failed', e); break; }
+  }
+  // Keep the pool tidy: drop watched ones and anything older than 3 weeks in the pool
+  const all = Object.values(D.items);
+  for (const e of all) if (st.watched[e.id] || Date.now() - (e.found || e.at) > 60 * 864e5) delete D.items[e.id];
+  const left = Object.values(D.items).sort((a, b) => b.at - a.at);
+  for (const e of left.slice(600)) delete D.items[e.id];
+  saveLib();
+}
+// Suggest following a channel you keep finishing Shorts from (an app-only follow; your YouTube account stays as is).
+let promptFor = null, promptAt = 0, promptTimer = null;
+function maybeSuggestFollow(e) {
+  const T = st.taste, ch = e.ch;
+  if (!ch || following(ch)) return;
+  const fins = (T.fin[ch] || []).filter(x => Date.now() - x < 7 * 864e5).length;
+  if (!DK('followAfter') || fins < DK('followAfter')) return;
+  if (T.asked[ch] && Date.now() - T.asked[ch] < 14 * 864e5) return;
+  T.asked[ch] = Date.now(); store.set('state', st); cloudPending = true;
+  promptFor = { ch, title: e.chTitle || (lib.channels[ch] || {}).title || 'this channel' };
+  $('#followText').textContent = `You keep finishing Shorts from ${promptFor.title}. Follow them?`;
+  $('#followPrompt').hidden = false; promptAt = Date.now();
+  clearTimeout(promptTimer); promptTimer = setTimeout(hideFollowPrompt, 15000);
+}
+function hideFollowPrompt() { const p = $('#followPrompt'); if (p) p.hidden = true; }
+async function acceptFollow() {
+  if (!promptFor) return; const { ch, title } = promptFor; hideFollowPrompt();
+  try {
+    await followPlaylist({ id: 'UU' + ch.slice(2), title: 'All uploads', owner: title, whole: true });
+    setShowType('yt:UU' + ch.slice(2), 'youtube');
+    toast(`Following ${title} in Podshelf.`);
+  } catch (err) { toast('Could not follow: ' + (err.message || err), 5000); }
+}
+function learnedSummary() {
+  decayTaste();
+  const T = st.taste, name = c => (lib.channels[c] || {}).title || (T.names || {})[c] || 'a channel';
+  const topC = Object.entries(T.ch).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([c]) => name(c));
+  const topW = Object.entries(T.w).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([w]) => w);
+  const lowC = Object.entries(T.ch).filter(([, v]) => v < -1).sort((a, b) => a[1] - b[1]).slice(0, 4).map(([c]) => name(c));
+  return { topC, topW, lowC };
 }
 
 /* ---------- Shorts viewer (full-screen, swipe up for the next one) ---------- */
@@ -569,8 +704,10 @@ async function openShorts(id) {
 function showShort() {
   const e = shortsQ[shortsI]; if (!e) return closeShorts();
   const ch = lib.channels[e.ch];
+  if (e.src === 'disc') extraMeta[e.id] = e;
   $('#shortTitle').textContent = e.title;
-  $('#shortChannel').textContent = (ch ? ch.title : '') + ' · ' + ago(e.at) + `  (${shortsI + 1} of ${shortsQ.length})`;
+  $('#shortChannel').textContent = (ch ? ch.title : e.chTitle || '') + ' · ' + ago(e.at) + (e.src === 'disc' ? (e.wild ? ' · wildcard' : ' · new for you') : '') + `  (${shortsI + 1} of ${shortsQ.length})`;
+  if (Date.now() - promptAt > 8000) hideFollowPrompt();
   $('#shortSave').textContent = st.saved[e.id] ? 'Saved' : 'Save';
   $('#shortFav').textContent = st.fav[e.id] ? '★' : '☆';
   shortsStart = Date.now();
@@ -583,10 +720,20 @@ function showShort() {
 }
 // A Short counts as watched when it plays to the end, or you got through at least 80% of it before swiping.
 function leaveShort(ended) {
-  const e = shortsQ[shortsI]; if (!e || st.watched[e.id]) return;
-  let done = !!ended;
-  if (!done) { try { const t = shortsPlayer.getCurrentTime(), d = shortsPlayer.getDuration(); done = d > 0 && t / d >= 0.8; } catch {} }
-  if (done) { st.watched[e.id] = Date.now(); delete st.unwatched[e.id]; saveState(); }
+  const e = shortsQ[shortsI]; if (!e) return;
+  let t = 0, d = 0;
+  try { t = shortsPlayer.getCurrentTime() || 0; d = shortsPlayer.getDuration() || e.dur || 0; } catch {}
+  const f = ended ? 1 : (d > 0 ? t / d : 0);
+  const secs = (Date.now() - shortsStart) / 1000;
+  // Learn from how you watch: finish = yes, quick skip = no, partway = a little interest.
+  if (!e.learned) {
+    e.learned = true;
+    if (f >= 0.8) learn(e, DK('finish'));
+    else if (secs < 3 || f < 0.25) learn(e, DK('skip'));
+    else learn(e, DK('partial'));
+  }
+  if (f >= 0.8 && !st.watched[e.id]) { st.watched[e.id] = Date.now(); delete st.unwatched[e.id]; saveState(); }
+  if (f >= 0.8) maybeSuggestFollow(e);
 }
 function nextShort(d, ended) {
   leaveShort(ended);
@@ -658,7 +805,9 @@ function cardHtml(e) {
 function render() {
   buildTypeGuess();
   document.querySelectorAll('#kindSeg button').forEach(b => b.classList.toggle('on', b.dataset.kind === ui.kind));
-  $('#fLen').closest('label').hidden = ui.kind === 'shorts' || ui.kind === 'favorites'; // the Length filter doesn't apply to Shorts
+  const shortsLike = ui.kind === 'shorts' || ui.kind === 'discover';
+  $('#toolbar').classList.toggle('disc-mode', ui.kind === 'discover');
+  $('#fLen').closest('label').hidden = shortsLike || ui.kind === 'favorites'; // the Length filter doesn't apply to Shorts
   const hasLib = Object.keys(lib.episodes).length > 0;
   $('#setupCard').hidden = !!settings.clientId || DEMO;
   const items = filtered();
@@ -668,6 +817,11 @@ function render() {
   if (!hasLib) {
     list.innerHTML = settings.clientId || DEMO
       ? `<div class="empty"><b>No episodes yet</b>Tap Sync to pull in your subscriptions.</div>` : '';
+    return;
+  }
+  if (!items.length && ui.kind === 'discover') {
+    list.classList.add('shorts-grid');
+    list.innerHTML = `<div class="empty"><b>Discover is warming up</b>${tokenValid() ? 'Looking for Shorts you might like…' : 'Tap Sync to sign in, then come back here.'}</div>`;
     return;
   }
   if (!items.length && ui.kind !== 'favorites') {
@@ -689,14 +843,15 @@ function render() {
       html += cardHtml(e);
     }
   } else {
-    html = ui.kind === 'shorts' ? page.map(shortCardHtml).join('') : page.map(cardHtml).join('');
+    html = shortsLike ? page.map(shortCardHtml).join('') : page.map(cardHtml).join('');
   }
   if (items.length > shown) html += `<button class="btn more" data-act="more">Show more (${items.length - shown} left)</button>`;
-  list.classList.toggle('shorts-grid', ui.kind === 'shorts');
+  list.classList.toggle('shorts-grid', shortsLike);
+  if (ui.kind === 'discover') $('#count').textContent = `${items.length} Shorts · ${discStatus()}`;
   document.querySelectorAll('#layoutSeg button').forEach(b => b.classList.toggle('on', b.dataset.layout === (settings.layout || 'grid')));
-  $('#layoutSeg').hidden = ui.kind === 'shorts';
-  list.classList.toggle('list-view', ui.kind !== 'shorts' && settings.layout === 'list');
-  list.classList.toggle('big-view', ui.kind !== 'shorts' && settings.layout === 'big');
+  $('#layoutSeg').hidden = shortsLike;
+  list.classList.toggle('list-view', !shortsLike && settings.layout === 'list');
+  list.classList.toggle('big-view', !shortsLike && settings.layout === 'big');
   if (ui.kind === 'favorites' && !items.length) {
     html = `<div class="empty"><b>Nothing in Favorites yet</b>Star whole shows in Shows, or tap ☆ on any episode, video or Short.</div>`;
   }
@@ -708,7 +863,7 @@ function render() {
 // Shorts only channels that have Shorts, Favorites only shows you have favorites from.
 function creatorFits(c) {
   if (ui.kind === 'podcast' || ui.kind === 'youtube') return showType(c.id) === ui.kind;
-  if (ui.kind === 'shorts') return c.kind !== 'rss' && shortsChans.has(c.id);
+  if (ui.kind === 'shorts' || ui.kind === 'discover') return c.kind !== 'rss' && shortsChans.has(c.id);
   if (ui.kind === 'favorites') return favChans.has(c.id) || isFavShow(c.id);
   return true;
 }
@@ -734,6 +889,7 @@ function toggleFav(id) {
     if (e && !lib.episodes[id]) { lib.episodes[id] = { ...e }; saveLib(); }
     st.fav[id] = now; delete st.unfav[id];
     if (e) st.favMeta[id] = metaOf(e);
+    if (e && e.dur && e.dur <= 180 && e.src !== 'rss') learn(e, DK('star')); // starring a Short is a strong yes
   }
   saveState();
 }
@@ -1215,6 +1371,11 @@ function renderRecs(note) {
   watchRecsBottom();
 }
 
+function showSettingsTab(t) {
+  document.querySelectorAll('#settingsTabs [data-stab]').forEach(b => b.classList.toggle('on', b.dataset.stab === t));
+  document.querySelectorAll('#settingsDlg [data-spanel]').forEach(p => { p.hidden = p.dataset.spanel !== t; });
+}
+
 /* ---------- Appearance (per device; dark by default) ---------- */
 function applyTheme() {
   const t = settings.theme || 'dark';
@@ -1300,6 +1461,14 @@ function openSettings() {
   renderTags();
   $('#sProxy').value = settings.proxy || '';
   $('#sTheme').value = settings.theme || 'dark';
+  $('#sDiscSearches').value = String(settings.discSearches);
+  $('#sDiscWild').value = String(settings.discWild);
+  for (const k of Object.keys(DISC_DEFAULTS)) { const el = $('#d_' + k); if (el) el.value = String(settings.disc[k]); }
+  showSettingsTab('general');
+  const L = learnedSummary();
+  $('#learned').innerHTML = (L.topC.length || L.topW.length)
+    ? `<b>Likes:</b> ${esc(L.topC.join(', ') || '—')}<br><b>Topics:</b> ${esc(L.topW.join(', ') || '—')}${L.lowC.length ? `<br><b>Skips a lot:</b> ${esc(L.lowC.join(', '))}` : ''}`
+    : 'Nothing yet. Watch some Shorts in Discover and it starts learning.';
   const used = lib.quotaDay === today() ? lib.quotaUsed : 0;
   $('#quotaNote').textContent = `API use today on this device: about ${used.toLocaleString()} of 10,000 free daily units. A sync costs about 1 unit per show; a suggestions refresh about 100 per topic.`;
   $('#settingsDlg').returnValue = ''; $('#settingsDlg').showModal(); pushLayer('settings');
@@ -1401,6 +1570,8 @@ function bind() {
     settings.perChannel = Number($('#sPer').value) || 15;
     settings.proxy = $('#sProxy').value.trim();
     settings.theme = $('#sTheme').value; applyTheme();
+    settings.discSearches = Number($('#sDiscSearches').value); settings.discWild = Number($('#sDiscWild').value);
+    for (const k of Object.keys(DISC_DEFAULTS)) { const el = $('#d_' + k); if (el && el.value !== '' && !isNaN(Number(el.value))) settings.disc[k] = Number(el.value); }
     const oldInterests = settings.interests;
     settings.interests = $('#sInterests').value.trim();
     store.set('settings', settings);
@@ -1426,6 +1597,7 @@ function bind() {
   $('#kindSeg').addEventListener('click', ev => {
     const b = ev.target.closest('[data-kind]'); if (!b) return;
     ui.kind = b.dataset.kind; ui.channel = ''; shown = PAGE; saveUi(); fillChannelFilter(); render();
+    if (ui.kind === 'discover') refreshDiscover(false).then(render).catch(() => {});
   });
   bindSel('#fShow', 'show'); bindSel('#fChannel', 'channel'); bindSel('#fLen', 'len'); bindSel('#fPosted', 'posted'); bindSel('#fSort', 'sort');
   let qt; $('#q').addEventListener('input', ev => { clearTimeout(qt); qt = setTimeout(() => { ui.q = ev.target.value; shown = PAGE; render(); }, 150); });
@@ -1453,6 +1625,18 @@ function bind() {
   $('#nowWatched').addEventListener('click', () => { if (!current) return; setWatched(current.id, !st.watched[current.id]); updatePlayerButtons(); render(); });
   $('#closePlayer').addEventListener('click', () => closePlayer());
   $('#webClose').addEventListener('click', () => closeWeb());
+  $('#followYes').addEventListener('click', acceptFollow);
+  $('#followNo').addEventListener('click', hideFollowPrompt);
+  $('#settingsTabs').addEventListener('click', ev => { const b = ev.target.closest('[data-stab]'); if (b) showSettingsTab(b.dataset.stab); });
+  $('#discDefaults').addEventListener('click', () => {
+    for (const [k, v] of Object.entries(DISC_DEFAULTS)) { const el = $('#d_' + k); if (el) el.value = String(v); }
+    $('#sDiscSearches').value = '5'; $('#sDiscWild').value = '5';
+    toast('Defaults filled in. Tap Save to keep them.');
+  });
+  $('#resetLearning').addEventListener('click', () => {
+    st.taste = { ch: {}, w: {}, at: Date.now(), fin: {}, asked: {} }; saveState();
+    $('#learned').textContent = 'Cleared. It starts learning again from what you watch next.'; toast('Discover will start fresh.');
+  });
   $('#nowFav').addEventListener('click', () => { if (!current) return; toggleFav(current.id); updatePlayerButtons(); render(); });
   $('#speedBtn').addEventListener('click', cycleSpeed);
   bindMedia();

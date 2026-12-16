@@ -13,7 +13,7 @@
 <link rel="icon" type="image/svg+xml" href="icons/logo.svg">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="styles.css?v=41">
+<link rel="stylesheet" href="styles.css?v=42">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -63,7 +63,7 @@
 
     <div class="toolbar" id="toolbar">
       <div class="seg" id="kindSeg" role="group" aria-label="Show type">
-        <button type="button" data-kind="all">All</button><button type="button" data-kind="podcast">Podcasts</button><button type="button" data-kind="youtube">YouTube</button><button type="button" data-kind="shorts">Shorts</button><button type="button" data-kind="favorites" aria-label="Favorites">★</button>
+        <button type="button" data-kind="all">All</button><button type="button" data-kind="podcast">Podcasts</button><button type="button" data-kind="youtube">YouTube</button><button type="button" data-kind="shorts">Shorts</button><button type="button" data-kind="discover">Discover</button><button type="button" data-kind="favorites" aria-label="Favorites">★</button>
       </div>
       <input id="q" type="search" placeholder="Search episodes or shows" aria-label="Search">
       <div class="filters">
@@ -135,6 +135,8 @@
 <dialog id="settingsDlg">
   <form method="dialog" class="dlg">
     <h2>Settings</h2>
+    <div class="seg" id="settingsTabs" role="tablist"><button type="button" data-stab="general" class="on">General</button><button type="button" data-stab="discover">Discover</button></div>
+    <div data-spanel="general">
     <label class="field"><span>Google OAuth Client ID</span>
       <input id="sClientId" type="text" autocomplete="off" spellcheck="false" placeholder="xxxxxxxx.apps.googleusercontent.com">
     </label>
@@ -165,6 +167,30 @@
       <input id="sProxy" type="text" autocomplete="off" spellcheck="false" placeholder="https://your-helper.workers.dev/?url=">
     </label>
     <p class="muted" id="quotaNote"></p>
+    </div>
+    <div data-spanel="discover" hidden>
+      <p class="muted">Discover is a Shorts feed that learns from how you watch. YouTube won't share its own algorithm, so Podshelf keeps its own score for each channel and each word in titles. These settings control how that works. Changes take effect after you tap Save.</p>
+      <h3 class="tune-head">Finding new Shorts</h3>
+      <label class="field tune"><span>Searches per day</span><select id="sDiscSearches"><option value="0">Off</option><option value="3">3</option><option value="5">5</option><option value="8">8</option><option value="10">10</option></select><small class="help">How many times a day Podshelf searches YouTube for Shorts from channels you don't follow, based on what you like. Each search costs 100 of your 10,000 free daily units and brings back up to 50 Shorts. 5 a day is 500 units.</small></label>
+      <label class="field tune"><span>Wildcards</span><select id="sDiscWild"><option value="0">Off</option><option value="8">1 in 8</option><option value="5">1 in 5</option><option value="3">1 in 3</option></select><small class="help">How often the feed slips in something a bit outside your usual, from a weaker interest or one of your topics. Most you'll swipe past and they fade; the ones you finish start earning a spot. More wildcards means more variety, fewer means more of what you already like.</small></label>
+      <label class="field tune"><span>Minutes between searches</span><input id="d_spacing" type="number" step="5" inputmode="decimal"><small class="help">Searches are spread out so they aren't all used up the first time you open Discover. Lower means fresh Shorts sooner but the daily searches run out earlier.</small></label>
+      <label class="field tune"><span>How old a Short can be (days)</span><input id="d_maxAge" type="number" step="1" inputmode="decimal"><small class="help">Shorts from channels you follow that are older than this are left out of Discover. Found Shorts are limited to the last 45 days.</small></label>
+      <h3 class="tune-head">How it learns</h3>
+      <label class="field tune"><span>Points for finishing a Short</span><input id="d_finish" type="number" step="any" inputmode="decimal"><small class="help">Watching at least 80% counts as a yes. That channel and the main words in the title gain this many points.</small></label>
+      <label class="field tune"><span>Points for watching partway</span><input id="d_partial" type="number" step="any" inputmode="decimal"><small class="help">Watched more than a quarter but didn't finish: a little interest.</small></label>
+      <label class="field tune"><span>Points for a quick skip</span><input id="d_skip" type="number" step="any" inputmode="decimal"><small class="help">Swiped away in under 3 seconds or before a quarter: a no. Use a negative number. Channels that fall below -4 stop appearing.</small></label>
+      <label class="field tune"><span>Points for starring a Short</span><input id="d_star" type="number" step="any" inputmode="decimal"><small class="help">Tapping the star is the strongest yes.</small></label>
+      <label class="field tune"><span>How much title words count</span><input id="d_wordWeight" type="number" step="any" inputmode="decimal"><small class="help">Words like "Grizzlies" or "black hole" get this share of the points, compared with the channel. Higher means it follows topics more; lower means it sticks to channels.</small></label>
+      <label class="field tune"><span>Fade per day (%)</span><input id="d_decay" type="number" step="any" inputmode="decimal"><small class="help">Scores shrink by this much each day so old interests drift out. 2% means something you stopped watching fades to about half in a month. 0 means it never forgets.</small></label>
+      <h3 class="tune-head">Ordering the feed</h3>
+      <label class="field tune"><span>Boost for new Shorts</span><input id="d_fresh" type="number" step="any" inputmode="decimal"><small class="help">Extra points for Shorts from the last 2 days (half that for the last week), so new stuff rises.</small></label>
+      <label class="field tune"><span>Shuffle amount</span><input id="d_shuffle" type="number" step="any" inputmode="decimal"><small class="help">A bit of randomness added to each score so the feed doesn't look the same every time. 0 is strictly by score; higher mixes things up more.</small></label>
+      <h3 class="tune-head">Follow suggestions</h3>
+      <label class="field tune"><span>Suggest following after</span><input id="d_followAfter" type="number" step="1" inputmode="decimal"><small class="help">When you finish this many Shorts from a channel you don't follow within a week, Podshelf asks if you want to follow it (in Podshelf only; your YouTube account isn't changed). It won't ask about the same channel again for 2 weeks. 0 turns suggestions off.</small></label>
+      <h3 class="tune-head">What it has learned</h3>
+      <p class="muted" id="learned"></p>
+      <div class="row"><button id="resetLearning" class="btn small" type="button">Reset what it's learned</button><button id="discDefaults" class="btn small" type="button">Restore default settings</button></div>
+    </div>
     <div class="dlg-actions split">
       <div>
         <button id="signOut" class="btn" type="button">Sign out</button>
@@ -207,8 +233,13 @@
 <div id="shortsView" class="shorts-view" hidden>
   <div class="short-stage"><div id="shortsPlayer"></div><div id="shortTouch" class="short-touch" aria-hidden="true"></div></div>
   <div class="short-info"><b id="shortTitle"></b><small id="shortChannel"></small></div>
+  <div id="followPrompt" class="follow-prompt" hidden>
+    <span id="followText"></span>
+    <button id="followYes" type="button" class="btn small primary">Follow</button>
+    <button id="followNo" type="button" class="btn small">Not now</button>
+  </div>
+  <button id="shortClose" type="button" aria-label="Close Shorts">✕</button>
   <div class="short-controls">
-    <button id="shortClose" type="button" aria-label="Close Shorts">✕</button>
     <button id="shortUp" type="button" aria-label="Previous Short">▲</button>
     <button id="shortDown" type="button" aria-label="Next Short">▼</button>
     <button id="shortFav" type="button" aria-label="Favorite">☆</button>
@@ -227,6 +258,6 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="app.js?v=41"></script>
+<script src="app.js?v=42"></script>
 </body>
 </html>
