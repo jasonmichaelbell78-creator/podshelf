@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 52; // bumped on every release; must match version.json
+const APP_VERSION = 53; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -194,7 +194,7 @@ function mergeState(c) {
   for (const [id, m] of Object.entries(c.favMeta || {})) { st.favMeta[id] = m; if (st.fav[id] && !lib.episodes[id]) lib.episodes[id] = { ...m }; }
   for (const id of Object.keys(st.favMeta)) if (!st.fav[id]) delete st.favMeta[id];
   for (const [id, f] of Object.entries(c.favShows || {})) if (!st.favShows[id] || later(f.at, st.favShows[id].at)) st.favShows[id] = f;
-  if (c.taste && later(c.taste.at, st.taste.at)) st.taste = c.taste;
+  if (c.taste && later(c.taste.at, (st.taste || {}).at)) st.taste = c.taste;
   for (const [id, t] of Object.entries(c.audioTwins || {})) if (!st.audioTwins[id] || later(t.at, st.audioTwins[id].at)) st.audioTwins[id] = t;
   if (later(c.interestsAt, settings.interestsAt)) { settings.interests = c.interests || ''; settings.interestsAt = c.interestsAt; store.set('settings', settings); }
   // keep tombstones from growing forever
@@ -680,8 +680,14 @@ async function findAudioTwins() {
 /* ---------- Discover: a Shorts feed that learns from how you watch ---------- */
 // Scores per channel and per title word. Finishing a Short adds points, a quick skip takes some away,
 // starring adds a lot. Everything fades by about 2% a day, so old tastes drift out on their own.
+// Always hand back a complete taste record, even if a synced copy arrived missing parts.
+function taste() {
+  const T = st.taste = (st.taste && typeof st.taste === 'object') ? st.taste : {};
+  for (const k of ['ch', 'w', 'fin', 'asked']) if (!T[k] || typeof T[k] !== 'object') T[k] = {};
+  return T;
+}
 function decayTaste() {
-  const T = st.taste, now = Date.now();
+  const T = taste(), now = Date.now();
   const days = T.at ? (now - T.at) / 864e5 : 0;
   if (days > 0.04) {
     const k = Math.pow(1 - DK('decay') / 100, days);
@@ -691,7 +697,7 @@ function decayTaste() {
 }
 function learn(e, pts) {
   if (!e || !e.ch) return;
-  const T = st.taste; decayTaste();
+  decayTaste(); const T = taste();
   T.ch[e.ch] = (T.ch[e.ch] || 0) + pts;
   [...titleWords(e.title)].filter(w => w.length > 3 && !STOP.has(w)).slice(0, 6).forEach(w => { T.w[w] = (T.w[w] || 0) + pts * DK('wordWeight'); });
   if (pts >= DK('finish') && pts > 0) { const a = (T.fin[e.ch] = (T.fin[e.ch] || []).filter(x => Date.now() - x < 14 * 864e5)); a.push(Date.now()); }
@@ -701,7 +707,7 @@ function learn(e, pts) {
 const following = chId => (lib.channels[chId] && lib.channels[chId].subscribed !== false && lib.channels[chId].included !== false) ||
   (st.follows['UU' + chId.slice(2)] && st.follows['UU' + chId.slice(2)].on);
 function discoverFeed() {
-  const T = st.taste, now = Date.now(), seen = new Set(), pool = [];
+  const T = taste(), now = Date.now(), seen = new Set(), pool = [];
   const add = e => { if (seen.has(e.id) || st.watched[e.id] || st.hiddenRec[e.ch]) return; if ((T.ch[e.ch] || 0) < -4) return; seen.add(e.id); pool.push(e); };
   for (const e of Object.values(lib.episodes)) {
     if (e.src === 'rss' || !e.dur || e.dur > 180 || e.live === 'live' || now - e.at > DK('maxAge') * 864e5) continue;
@@ -728,7 +734,7 @@ function discoverFeed() {
   return out;
 }
 function discStatus() {
-  const n = Object.keys(st.taste.ch).length;
+  const n = Object.keys(taste().ch).length;
   return n ? `learning from ${n} channels` : 'watch a few Shorts and it starts learning';
 }
 // A few YouTube searches a day (100 units each) bring in Shorts from channels you don't follow.
@@ -740,7 +746,7 @@ async function refreshDiscover(force) {
   if (!force && Date.now() - D.lastAt < DK('spacing') * 60e3) return;
   D.lastAt = Date.now();
   decayTaste();
-  const T = st.taste, used = new Set(D.used);
+  const T = taste(), used = new Set(D.used);
   const words = Object.entries(T.w).filter(([w, v]) => v > 0.4).sort((a, b) => b[1] - a[1]).map(x => x[0]);
   const tags = settings.interests.split(',').map(x => x.trim()).filter(Boolean);
   const chans = Object.entries(T.ch).filter(([c, v]) => v > 1).sort((a, b) => b[1] - a[1]).map(([c]) => (lib.channels[c] || {}).title || (T.names || {})[c]).filter(Boolean);
@@ -775,7 +781,7 @@ async function refreshDiscover(force) {
 // Suggest following a channel you keep finishing Shorts from (an app-only follow; your YouTube account stays as is).
 let promptFor = null, promptAt = 0, promptTimer = null;
 function maybeSuggestFollow(e) {
-  const T = st.taste, ch = e.ch;
+  const T = taste(), ch = e.ch;
   if (!ch || following(ch)) return;
   const fins = (T.fin[ch] || []).filter(x => Date.now() - x < 7 * 864e5).length;
   if (!DK('followAfter') || fins < DK('followAfter')) return;
@@ -797,7 +803,7 @@ async function acceptFollow() {
 }
 function learnedSummary() {
   decayTaste();
-  const T = st.taste, name = c => (lib.channels[c] || {}).title || (T.names || {})[c] || 'a channel';
+  const T = taste(), name = c => (lib.channels[c] || {}).title || (T.names || {})[c] || 'a channel';
   const topC = Object.entries(T.ch).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([c]) => name(c));
   const topW = Object.entries(T.w).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([w]) => w);
   const lowC = Object.entries(T.ch).filter(([, v]) => v < -1).sort((a, b) => a[1] - b[1]).slice(0, 4).map(([c]) => name(c));
@@ -848,7 +854,7 @@ function leaveShort(ended) {
   if (f >= 0.8) maybeSuggestFollow(e);
 }
 function nextShort(d, ended) {
-  leaveShort(ended);
+  try { leaveShort(ended); } catch (err) { console.error(err); } // never let bookkeeping stop the next Short
   const n = shortsI + d; if (n < 0) return; if (n >= shortsQ.length) { toast('That\'s all the Shorts for now.'); return; }
   shortsI = n; showShort();
 }
@@ -952,7 +958,7 @@ function render() {
         html += `<div class="group-head">${ch.thumb ? `<img src="${esc(ch.thumb)}" alt="" loading="lazy">` : ''}<h3>${esc(ch.title)}</h3><span>${counts[e.ch]} episodes</span></div>`;
         last = e.ch;
       }
-      html += cardHtml(e);
+      html += shortsLike ? shortCardHtml(e) : cardHtml(e); // Shorts keep opening the swipeable viewer
     }
   } else {
     html = shortsLike ? page.map(shortCardHtml).join('') : page.map(cardHtml).join('');
