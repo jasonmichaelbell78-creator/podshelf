@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 42; // bumped on every release; must match version.json
+const APP_VERSION = 43; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -31,7 +31,7 @@ if (!settings.clientId) settings.clientId = DEFAULT_CLIENT_ID;
 let lib = Object.assign({ channels: {}, episodes: {}, lastSync: 0, quotaDay: '', quotaUsed: 0 }, store.get('lib', {}));
 lib.disc = Object.assign({ items: {}, day: '', searches: 0, lastAt: 0, used: [] }, lib.disc || {});
 // watched/saved hold "turned on" times; unwatched/unsaved hold "turned off" times, so devices can merge correctly.
-let st = Object.assign({ watched: {}, saved: {}, unwatched: {}, unsaved: {}, progress: {}, hiddenRec: {}, showPrefs: {}, savedMeta: {}, feeds: {}, follows: {}, fav: {}, unfav: {}, favMeta: {}, favShows: {}, taste: { ch: {}, w: {}, at: 0, fin: {}, asked: {} } }, store.get('state', {}));
+let st = Object.assign({ watched: {}, saved: {}, unwatched: {}, unsaved: {}, progress: {}, hiddenRec: {}, showPrefs: {}, savedMeta: {}, feeds: {}, follows: {}, fav: {}, unfav: {}, favMeta: {}, favShows: {}, taste: { ch: {}, w: {}, at: 0, fin: {}, asked: {} }, audioTwins: {} }, store.get('state', {}));
 let recs = store.get('recs', { items: [], at: 0 });
 let auth = store.get('auth', { token: null, exp: 0 });
 const ui = Object.assign({ q: '', kind: 'all', show: 'all', channel: '', len: 'noshorts', posted: 'all', sort: 'new' }, store.get('ui', {}));
@@ -164,7 +164,7 @@ function cloudPayload() {
   const savedMeta = {}, favMeta = {};
   for (const id in st.saved) { const e = lib.episodes[id] || st.savedMeta[id]; if (e) savedMeta[id] = metaOf(e); }
   for (const id in st.fav) { const e = lib.episodes[id] || st.favMeta[id]; if (e) favMeta[id] = metaOf(e); }
-  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, fav: st.fav, unfav: st.unfav, favShows: st.favShows, favMeta, taste: st.taste, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, feeds: st.feeds, follows: st.follows, savedMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0 };
+  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, fav: st.fav, unfav: st.unfav, favShows: st.favShows, favMeta, taste: st.taste, audioTwins: st.audioTwins, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, feeds: st.feeds, follows: st.follows, savedMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0 };
 }
 
 // Merge another device's state into ours: for each item, the most recent change wins.
@@ -195,6 +195,7 @@ function mergeState(c) {
   for (const id of Object.keys(st.favMeta)) if (!st.fav[id]) delete st.favMeta[id];
   for (const [id, f] of Object.entries(c.favShows || {})) if (!st.favShows[id] || later(f.at, st.favShows[id].at)) st.favShows[id] = f;
   if (c.taste && later(c.taste.at, st.taste.at)) st.taste = c.taste;
+  for (const [id, t] of Object.entries(c.audioTwins || {})) if (!st.audioTwins[id] || later(t.at, st.audioTwins[id].at)) st.audioTwins[id] = t;
   if (later(c.interestsAt, settings.interestsAt)) { settings.interests = c.interests || ''; settings.interestsAt = c.interestsAt; store.set('settings', settings); }
   // keep tombstones from growing forever
   const cutoff = Date.now() - 180 * 864e5;
@@ -311,6 +312,7 @@ async function sync() {
     toast(`Synced ${ids.length} shows.`);
     loadRecs(false).catch(() => {});
     refreshDiscover(false).catch(() => {});
+    findAudioTwins().catch(() => {});
   } catch (e) {
     console.error(e); toast(e.message || String(e), 6000); idleStatus();
   } finally {
@@ -563,6 +565,41 @@ function shortCardHtml(e) {
       <span class="short-cap"><b>${esc(e.title)}</b><small>${esc(ch.title)} · ${esc(ago(e.at))}</small></span>
     </button>
   </article>`;
+}
+
+/* ---------- Audio versions for the car app ---------- */
+// For YouTube shows you've marked as podcasts, find the same show's podcast feed (Apple's free directory) so
+// Podshelf Car can play it as audio. Found once, shared through Drive; misses are retried every 2 weeks.
+const normName = t => (t || '').toLowerCase().replace(/&amp;/g, '&').replace(/\b(the|podcast|show|official|channel|pod)\b/g, '').replace(/[^a-z0-9]+/g, '');
+async function findAudioTwins() {
+  if (DEMO) return;
+  const now = Date.now();
+  if (now - (lib.twinsAt || 0) < 20 * 3600e3) return;
+  lib.twinsAt = now; lib.twinMiss = lib.twinMiss || {};
+  buildTypeGuess();
+  // Shows already paired with a feed you follow: that feed is their audio version.
+  for (const [feedCh, ytCh] of Object.entries(lib.feedLinks || {})) {
+    const fc = lib.channels[feedCh]; if (!fc || !fc.url) continue;
+    if (!st.audioTwins[ytCh] || st.audioTwins[ytCh].url !== fc.url) st.audioTwins[ytCh] = { url: fc.url, title: (lib.channels[ytCh] || {}).title || fc.title, on: true, at: now, linked: true };
+  }
+  const want = Object.values(lib.channels).filter(c => c.kind !== 'rss' && c.subscribed !== false && c.included !== false && showType(c.id) === 'podcast'
+    && !st.audioTwins[c.id] && !(lib.twinMiss[c.id] > now - 14 * 864e5)).slice(0, 60);
+  await pool(want, 4, async c => {
+    const name = c.kind === 'yt' ? c.title : c.title;
+    try {
+      const res = await searchPodcasts(name);
+      const n = normName(name);
+      const hit = res.find(r => normName(r.title) === n) || res.find(r => n.length > 5 && (normName(r.title).includes(n) || n.includes(normName(r.title))) && normName(r.title).length > 5);
+      if (!hit) { lib.twinMiss[c.id] = now; return; }
+      const exact = normName(hit.title) === n;
+      let f = null, blocked = false;
+      try { f = await verifyFeed(hit.url); } catch (e) { blocked = /blocks web apps/.test(e.message || ''); }
+      // A host that blocks web apps still works in the car (a phone app isn't blocked), so trust an exact name match.
+      if (!f && !(blocked && exact)) { lib.twinMiss[c.id] = now; return; }
+      st.audioTwins[c.id] = { url: hit.url, title: c.title, feedTitle: f ? f.title : hit.title, on: true, at: now };
+    } catch { /* try again next time */ }
+  });
+  saveLib(); saveState();
 }
 
 /* ---------- Discover: a Shorts feed that learns from how you watch ---------- */
