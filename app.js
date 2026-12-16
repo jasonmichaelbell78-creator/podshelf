@@ -464,8 +464,10 @@ function filtered() {
     if (!chOn && !(ui.show === 'saved' && st.saved[e.id])) return false;
     if (e.live === 'upcoming' || e.dup) return false;
     if (ui.channel && e.ch !== ui.channel) return false;
-    if (ui.kind !== 'all' && chOn && showType(e.ch) !== ui.kind) return false;
-    if (minLen && e.live !== 'live' && e.dur != null && e.dur < minLen) return false;
+    const isShort = e.src !== 'rss' && e.dur != null && e.dur > 0 && e.dur <= 180 && e.live !== 'live';
+    if (ui.kind === 'shorts') { if (!isShort || !chOn) return false; }
+    else if (ui.kind !== 'all' && chOn && showType(e.ch) !== ui.kind) return false;
+    if (ui.kind !== 'shorts' && minLen && e.live !== 'live' && e.dur != null && e.dur < minLen) return false;
     if (now - e.at > maxAge) return false;
     const w = !!st.watched[e.id];
     if (ui.show === 'unwatched' && w) return false;
@@ -484,6 +486,83 @@ function filtered() {
     short: (a, b) => (a.dur || 0) - (b.dur || 0)
   };
   return arr.sort(sorters[ui.sort] || sorters.new);
+}
+
+let lastItems = [];
+function shortCardHtml(e) {
+  const ch = lib.channels[e.ch] || { title: '' };
+  return `<article class="short${st.watched[e.id] ? ' watched' : ''}" data-id="${esc(e.id)}">
+    <button class="short-thumb" data-act="short" aria-label="Play ${esc(e.title)}">
+      <img loading="lazy" src="https://i.ytimg.com/vi/${encodeURIComponent(e.id)}/oar2.jpg" alt="" onerror="if(!this.dataset.f){this.dataset.f=1;this.src='${thumbUrl(e.id)}'}else{this.classList.add('broken')}">
+      <span class="short-cap"><b>${esc(e.title)}</b><small>${esc(ch.title)} · ${esc(ago(e.at))}</small></span>
+    </button>
+  </article>`;
+}
+
+/* ---------- Shorts viewer (full-screen, swipe up for the next one) ---------- */
+let shortsQ = [], shortsI = 0, shortsPlayer = null, shortsStart = 0, wheelLock = 0;
+async function openShorts(id) {
+  shortsQ = lastItems.slice(); shortsI = Math.max(0, shortsQ.findIndex(e => e.id === id));
+  try { player && player.pauseVideo && player.pauseVideo(); media().pause(); } catch {}
+  $('#shortsView').hidden = false; document.body.classList.add('noscroll');
+  await loadYT();
+  showShort();
+}
+function showShort() {
+  const e = shortsQ[shortsI]; if (!e) return closeShorts();
+  const ch = lib.channels[e.ch];
+  $('#shortTitle').textContent = e.title;
+  $('#shortChannel').textContent = (ch ? ch.title : '') + ' · ' + ago(e.at) + `  (${shortsI + 1} of ${shortsQ.length})`;
+  $('#shortSave').textContent = st.saved[e.id] ? 'Saved' : 'Save';
+  shortsStart = Date.now();
+  if (shortsPlayer && shortsPlayer.loadVideoById) shortsPlayer.loadVideoById(e.id);
+  else shortsPlayer = new YT.Player('shortsPlayer', {
+    host: 'https://www.youtube-nocookie.com', videoId: e.id,
+    playerVars: { autoplay: 1, rel: 0, playsinline: 1, modestbranding: 1 },
+    events: { onStateChange: ev => { if (ev.data === YT.PlayerState.ENDED) nextShort(1, true); } }
+  });
+}
+// A Short counts as watched when it plays to the end, or you got through at least 80% of it before swiping.
+function leaveShort(ended) {
+  const e = shortsQ[shortsI]; if (!e || st.watched[e.id]) return;
+  let done = !!ended;
+  if (!done) { try { const t = shortsPlayer.getCurrentTime(), d = shortsPlayer.getDuration(); done = d > 0 && t / d >= 0.8; } catch {} }
+  if (done) { st.watched[e.id] = Date.now(); delete st.unwatched[e.id]; saveState(); }
+}
+function nextShort(d, ended) {
+  leaveShort(ended);
+  const n = shortsI + d; if (n < 0) return; if (n >= shortsQ.length) { toast('That\'s all the Shorts for now.'); return; }
+  shortsI = n; showShort();
+}
+function closeShorts() {
+  leaveShort();
+  try { shortsPlayer && shortsPlayer.stopVideo && shortsPlayer.stopVideo(); } catch {}
+  $('#shortsView').hidden = true; document.body.classList.remove('noscroll'); render();
+}
+function bindShorts() {
+  const v = $('#shortsView');
+  $('#shortClose').addEventListener('click', closeShorts);
+  $('#shortUp').addEventListener('click', () => nextShort(-1));
+  $('#shortDown').addEventListener('click', () => nextShort(1));
+  $('#shortSave').addEventListener('click', () => { const e = shortsQ[shortsI]; if (!e) return; toggleSaved(e.id); $('#shortSave').textContent = st.saved[e.id] ? 'Saved' : 'Save'; });
+  // The video itself swallows touches, so a clear layer on top handles swipes (next/previous) and taps (pause/play).
+  const pad = $('#shortTouch');
+  let y0 = null, t0 = 0;
+  const togglePlay = () => { try { const s = shortsPlayer.getPlayerState(); if (s === YT.PlayerState.PLAYING) shortsPlayer.pauseVideo(); else shortsPlayer.playVideo(); } catch {} };
+  pad.addEventListener('touchstart', ev => { y0 = ev.touches[0].clientY; t0 = Date.now(); }, { passive: true });
+  pad.addEventListener('touchend', ev => {
+    if (y0 == null) return; const dy = ev.changedTouches[0].clientY - y0; y0 = null;
+    if (Math.abs(dy) > 50) nextShort(dy < 0 ? 1 : -1); else if (Date.now() - t0 < 400) togglePlay();
+    ev.preventDefault();
+  });
+  pad.addEventListener('click', ev => { if (ev.pointerType !== 'touch') togglePlay(); });
+  v.addEventListener('wheel', ev => { ev.preventDefault(); const now = Date.now(); if (now < wheelLock || Math.abs(ev.deltaY) < 20) return; wheelLock = now + 600; nextShort(ev.deltaY > 0 ? 1 : -1); }, { passive: false });
+  document.addEventListener('keydown', ev => {
+    if (v.hidden) return;
+    if (ev.key === 'ArrowDown' || ev.key === 'j') { ev.preventDefault(); nextShort(1); }
+    else if (ev.key === 'ArrowUp' || ev.key === 'k') { ev.preventDefault(); nextShort(-1); }
+    else if (ev.key === 'Escape') closeShorts();
+  });
 }
 
 function cardHtml(e) {
@@ -543,9 +622,11 @@ function render() {
       html += cardHtml(e);
     }
   } else {
-    html = page.map(cardHtml).join('');
+    html = ui.kind === 'shorts' ? page.map(shortCardHtml).join('') : page.map(cardHtml).join('');
   }
   if (items.length > shown) html += `<button class="btn more" data-act="more">Show more (${items.length - shown} left)</button>`;
+  list.classList.toggle('shorts-grid', ui.kind === 'shorts');
+  lastItems = items;
   list.innerHTML = html;
 }
 
@@ -684,7 +765,7 @@ function saveProgress(push = true) {
   }
   if (t < 5) return;
   st.progress[current.id] = { t, d, at: Date.now() };
-  if (d && t / d > 0.95 && !st.watched[current.id]) { st.watched[current.id] = Date.now(); delete st.unwatched[current.id]; }
+  if (d && (t / d > 0.95 || d - t < 30) && !st.watched[current.id]) { st.watched[current.id] = Date.now(); delete st.unwatched[current.id]; }
   if (push) saveState(); else { store.set('state', st); cloudPending = true; }
 }
 function closePlayer() {
@@ -1057,6 +1138,7 @@ function bind() {
     if (b.dataset.act === 'more') { shown += PAGE; render(); return; }
     const id = b.closest('[data-id]').dataset.id;
     if (b.dataset.act === 'play') play(id);
+    if (b.dataset.act === 'short') openShorts(id);
     if (b.dataset.act === 'save') { toggleSaved(id); render(); updatePlayerButtons(); }
     if (b.dataset.act === 'watched') { setWatched(id, !st.watched[id]); render(); updatePlayerButtons(); }
   });
@@ -1074,6 +1156,7 @@ function bind() {
   $('#closePlayer').addEventListener('click', closePlayer);
   $('#speedBtn').addEventListener('click', cycleSpeed);
   bindMedia();
+  bindShorts();
 
   // Add a podcast: search by name, paste a feed link or an Apple Podcasts link, or import an OPML list
   const addResults = $('#addResults');

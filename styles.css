@@ -267,3 +267,30 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
   .show-row .seg.mini { margin-left: 56px; }
   .show-row > small { margin-left: auto; }
 }
+
+/* Shorts */
+.list.shorts-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+@media (max-width: 600px) { .list.shorts-grid { grid-template-columns: repeat(3, 1fr); gap: 6px; } }
+.short { border-radius: 10px; overflow: hidden; background: #000; }
+.short.watched { opacity: .55; }
+.short-thumb { position: relative; display: block; width: 100%; aspect-ratio: 9 / 16; border: 0; padding: 0; cursor: pointer; background: linear-gradient(160deg, var(--surface-2), var(--border)); }
+.short-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.short-thumb img.broken { visibility: hidden; }
+.short-cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 22px 8px 8px; text-align: left; color: #fff; background: linear-gradient(transparent, rgba(0,0,0,.85)); display: flex; flex-direction: column; gap: 2px; }
+.short-cap b { font-size: 12.5px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.short-cap small { font-size: 11px; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.noscroll { overflow: hidden; }
+.shorts-view { position: fixed; inset: 0; z-index: 60; background: #000; display: flex; align-items: center; justify-content: center; touch-action: none; }
+.short-stage { position: relative; height: 100%; aspect-ratio: 9 / 16; max-width: 100%; }
+.short-stage iframe, .short-stage #shortsPlayer { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.short-info { position: absolute; left: 16px; right: 80px; bottom: calc(18px + env(safe-area-inset-bottom)); color: #fff; display: flex; flex-direction: column; gap: 3px; pointer-events: none; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+.short-info b { font-size: 15px; }
+.short-info small { font-size: 12.5px; opacity: .85; }
+.short-controls { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 10px; }
+.short-controls button { width: 48px; height: 48px; border-radius: 50%; border: 0; background: rgba(255,255,255,.16); color: #fff; font-size: 18px; cursor: pointer; backdrop-filter: blur(6px); }
+.short-controls button:hover { background: rgba(255,255,255,.28); }
+#shortSave { font-size: 11px; font-weight: 600; }
+#shortClose { position: fixed; top: calc(12px + env(safe-area-inset-top)); right: 12px; }
+@media (max-width: 600px) { #kindSeg button { padding: 0 6px; font-size: 13px; } }
+.short-touch { position: absolute; inset: 0 0 64px 0; z-index: 2; cursor: pointer; }
+.short-controls, .short-info, #shortClose { z-index: 3; }
