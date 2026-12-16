@@ -999,10 +999,13 @@ function markDupes() {
   }
   // Pass 3: some channels re-post podcast episodes to YouTube months later, renamed a little. Match those when the
   // titles are nearly the same and the lengths agree closely.
-  const tight = (a, b) => a && b && Math.abs(a - b) <= Math.max(120, Math.max(a, b) * 0.12);
+  // YouTube re-posts are often edited a bit shorter, so allow the video to run up to 35% shorter (never much longer).
+  const recut = (f, y) => f && y && y >= f * 0.65 && y <= f * 1.1 + 120;
+  const norm = t => [...titleWords(t)].join(' ');
   for (const e of feedEps) {
     if (e.dup) continue;
-    const m = inWindow(e.at + 100 * 864e5, 110 * 864e5, y => !used.has(y.id) && y.at >= e.at - 14 * 864e5 && tight(e.dur, y.dur) && closeTitle(e.title, y.title));
+    const m = inWindow(e.at + 100 * 864e5, 110 * 864e5, y => !used.has(y.id) && y.at >= e.at - 14 * 864e5 && recut(e.dur, y.dur) &&
+      (closeTitle(e.title, y.title) || (norm(e.title).length >= 8 && norm(e.title) === norm(y.title))));
     if (m) { e.dup = m.id; used.add(m.id); }
   }
   // Watching either copy counts for both.
