@@ -319,3 +319,21 @@ body.noscroll { overflow: hidden; }
 .tag-add { border: 1px dashed var(--border); background: transparent; color: var(--text); border-radius: 999px; padding: 3px 10px; font-size: 13px; cursor: pointer; }
 .tag-add:hover { border-color: var(--accent); color: var(--accent); }
 .recs-more { display: flex; justify-content: center; padding: 8px 0 24px; }
+
+/* Episode descriptions: shown in List layout only */
+.card-desc { display: none; margin: 2px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.45; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.list.list-view { grid-template-columns: 1fr; gap: 12px; max-width: 1100px; }
+.list-view .card { flex-direction: row; }
+.list-view .card .thumb { width: 300px; flex: none; align-self: flex-start; }
+.list-view .card-body { padding: 12px 16px; min-width: 0; }
+.list-view .card-title { font-size: 16px; -webkit-line-clamp: 2; }
+.list-view .card-desc { display: -webkit-box; }
+.list-view .card-actions { max-width: 420px; }
+.list-view .group-head { margin-top: 14px; }
+@media (max-width: 900px) { .list-view .card .thumb { width: 220px; } }
+@media (max-width: 600px) {
+  .list-view .card .thumb { width: 42%; }
+  .list-view .card-body { padding: 8px 10px; }
+  .list-view .card-title { font-size: 13.5px; }
+  .list-view .card-desc { -webkit-line-clamp: 2; font-size: 12px; }
+}

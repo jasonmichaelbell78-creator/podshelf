@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 31; // bumped on every release; must match version.json
+const APP_VERSION = 32; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -325,7 +325,7 @@ async function fetchPlaylist(playlistId, cid) {
     const ch = ex && !followed && String(ex.ch).startsWith('yt:') && lib.channels[ex.ch] && lib.channels[ex.ch].subscribed !== false ? ex.ch : cid;
     lib.episodes[vid] = {
       id: vid, ch, title: sn.title,
-      desc: (sn.description || '').slice(0, 120),
+      desc: (sn.description || '').replace(/\s+/g, ' ').slice(0, 240),
       at: Date.parse(it.contentDetails.videoPublishedAt || sn.publishedAt) || Date.now(),
       dur: ex ? ex.dur : null, live: ex ? ex.live : ''
     };
@@ -601,6 +601,7 @@ function cardHtml(e) {
     <div class="card-body">
       <button class="card-title" data-act="play">${esc(e.title)}</button>
       <div class="card-sub"><span>${esc(ch.title)}</span><span>·</span><span>${esc(ago(e.at))}</span>${inProgress(e.id) && p.d ? `<span>· ${fmtDur(Math.max(0, p.d - p.t))} left</span>` : ''}</div>
+      ${e.desc ? `<p class="card-desc">${esc(e.desc)}</p>` : ''}
       <div class="card-actions">
         <button data-act="fav" class="star${st.fav[e.id] ? ' on' : ''}" aria-pressed="${!!st.fav[e.id]}" aria-label="Favorite" title="Favorite">${st.fav[e.id] ? '★' : '☆'}</button>
         <button data-act="save" class="${s ? 'on' : ''}" aria-pressed="${s}">${s ? 'Saved' : 'Save'}</button>
@@ -648,6 +649,7 @@ function render() {
   }
   if (items.length > shown) html += `<button class="btn more" data-act="more">Show more (${items.length - shown} left)</button>`;
   list.classList.toggle('shorts-grid', ui.kind === 'shorts');
+  list.classList.toggle('list-view', ui.kind !== 'shorts' && settings.layout === 'list');
   if (ui.kind === 'favorites' && !items.length) {
     html = `<div class="empty"><b>Nothing in Favorites yet</b>Star whole shows in Shows, or tap ☆ on any episode, video or Short.</div>`;
   }
@@ -887,7 +889,7 @@ function parseFeed(text, url) {
       id: 'rss:' + hashStr(url + '|' + guid),
       src: 'rss', ch: feedChId(url),
       title: decodeHtml(kidText(it, 'title')) || 'Untitled episode',
-      desc: stripHtml(kidText(it, 'itunes:summary') || kidText(it, 'description')).slice(0, 200),
+      desc: stripHtml(kidText(it, 'itunes:summary') || kidText(it, 'description')).slice(0, 240),
       at: Date.parse(kidText(it, 'pubDate')) || 0,
       dur: parseItunesDur(kidText(it, 'itunes:duration')),
       media: mediaUrl, kind: isVideo(type, mediaUrl) ? 'video' : 'audio',
@@ -1249,6 +1251,7 @@ function openSettings() {
   renderTags();
   $('#sProxy').value = settings.proxy || '';
   $('#sTheme').value = settings.theme || 'dark';
+  $('#sLayout').value = settings.layout || 'grid';
   const used = lib.quotaDay === today() ? lib.quotaUsed : 0;
   $('#quotaNote').textContent = `API use today on this device: about ${used.toLocaleString()} of 10,000 free daily units. A sync costs about 1 unit per show; a suggestions refresh about 100 per topic.`;
   $('#settingsDlg').showModal();
@@ -1319,6 +1322,7 @@ function bind() {
     settings.perChannel = Number($('#sPer').value) || 15;
     settings.proxy = $('#sProxy').value.trim();
     settings.theme = $('#sTheme').value; applyTheme();
+    settings.layout = $('#sLayout').value;
     const oldInterests = settings.interests;
     settings.interests = $('#sInterests').value.trim();
     store.set('settings', settings);

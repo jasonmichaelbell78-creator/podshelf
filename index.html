@@ -13,7 +13,7 @@
 <link rel="icon" type="image/svg+xml" href="icons/logo.svg">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="styles.css?v=31">
+<link rel="stylesheet" href="styles.css?v=32">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -137,6 +137,12 @@
         <option value="auto">Match this device</option>
       </select>
     </label>
+    <label class="field"><span>Episode layout</span>
+      <select id="sLayout">
+        <option value="grid">Grid (thumbnails side by side)</option>
+        <option value="list">List (one per row, with description)</option>
+      </select>
+    </label>
     <label class="field"><span>Episodes to check per show, each sync</span>
       <select id="sPer">
         <option value="5">5</option><option value="10">10</option><option value="15">15</option>
@@ -209,6 +215,6 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="app.js?v=31"></script>
+<script src="app.js?v=32"></script>
 </body>
 </html>
