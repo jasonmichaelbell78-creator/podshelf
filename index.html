@@ -7,12 +7,13 @@
 <meta name="description" content="Your YouTube video podcast subscriptions, without the clutter.">
 <meta name="theme-color" content="#121418" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f5f3ee" media="(prefers-color-scheme: light)">
+<script>try{var t=(JSON.parse(localStorage.getItem('ps.settings')||'{}').theme)||'dark';if(t!=='auto')document.documentElement.dataset.theme=t;}catch(e){document.documentElement.dataset.theme='dark';}</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/favicon-64.png">
 <link rel="icon" type="image/svg+xml" href="icons/logo.svg">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="styles.css?v=30">
+<link rel="stylesheet" href="styles.css?v=31">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -129,6 +130,13 @@
       <input id="sClientId" type="text" autocomplete="off" spellcheck="false" placeholder="xxxxxxxx.apps.googleusercontent.com">
     </label>
     <p class="muted">Authorized JavaScript origin for this copy: <code id="originHint2"></code></p>
+    <label class="field"><span>Appearance</span>
+      <select id="sTheme">
+        <option value="dark">Dark</option>
+        <option value="light">Light</option>
+        <option value="auto">Match this device</option>
+      </select>
+    </label>
     <label class="field"><span>Episodes to check per show, each sync</span>
       <select id="sPer">
         <option value="5">5</option><option value="10">10</option><option value="15">15</option>
@@ -201,6 +209,6 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="app.js?v=30"></script>
+<script src="app.js?v=31"></script>
 </body>
 </html>

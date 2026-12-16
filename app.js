@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 30; // bumped on every release; must match version.json
+const APP_VERSION = 31; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -1164,6 +1164,17 @@ function renderRecs(note) {
   watchRecsBottom();
 }
 
+/* ---------- Appearance (per device; dark by default) ---------- */
+function applyTheme() {
+  const t = settings.theme || 'dark';
+  if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.querySelectorAll('meta[name="theme-color"]').forEach(m => { m.removeAttribute('media'); m.content = dark ? '#121418' : '#f5f3ee'; });
+}
+// Preview instantly when the choice changes in Settings
+document.addEventListener('change', ev => { if (ev.target && ev.target.id === 'sTheme') { const prev = settings.theme; settings.theme = ev.target.value; applyTheme(); settings.theme = prev; } });
+$('#settingsDlg').addEventListener('close', () => { if ($('#settingsDlg').returnValue !== 'save') applyTheme(); });
+
 /* ---------- Topic tags (Settings) ---------- */
 // Suggested topics come from the shows and episodes you already follow.
 const TOPICS = [
@@ -1237,6 +1248,7 @@ function openSettings() {
   $('#sInterests').value = settings.interests;
   renderTags();
   $('#sProxy').value = settings.proxy || '';
+  $('#sTheme').value = settings.theme || 'dark';
   const used = lib.quotaDay === today() ? lib.quotaUsed : 0;
   $('#quotaNote').textContent = `API use today on this device: about ${used.toLocaleString()} of 10,000 free daily units. A sync costs about 1 unit per show; a suggestions refresh about 100 per topic.`;
   $('#settingsDlg').showModal();
@@ -1306,6 +1318,7 @@ function bind() {
     settings.clientId = cid;
     settings.perChannel = Number($('#sPer').value) || 15;
     settings.proxy = $('#sProxy').value.trim();
+    settings.theme = $('#sTheme').value; applyTheme();
     const oldInterests = settings.interests;
     settings.interests = $('#sInterests').value.trim();
     store.set('settings', settings);
@@ -1529,6 +1542,7 @@ function loadDemo() {
 if (DEMO) loadDemo();
 ensureFeedChannels();
 ensureFollowChannels();
+applyTheme();
 bind();
 fillChannelFilter();
 render();
