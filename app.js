@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 49; // bumped on every release; must match version.json
+const APP_VERSION = 50; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -1932,7 +1932,8 @@ render();
 renderRecs();
 idleStatus();
 if (!DEMO && settings.clientId && tokenValid()) {
-  if (Date.now() - lib.lastSync > 30 * 60e3) sync(); else cloudSync().catch(() => {});
+  // new podcast matches go up to the car right away, even without a full sync
+  if (Date.now() - lib.lastSync > 30 * 60e3) sync(); else cloudSync().then(() => findAudioTwins()).then(() => cloudSync()).catch(() => {});
 } else if (!DEMO && settings.clientId && lib.lastSync && store.get('scopes', '') !== SCOPE) {
   setTimeout(() => toast('New: watched and saved lists can now sync across devices. Tap Sync and allow Google Drive access.', 8000), 800);
 }
