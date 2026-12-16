@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 44; // bumped on every release; must match version.json
+const APP_VERSION = 45; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -575,7 +575,7 @@ async function findAudioTwins() {
   if (DEMO) return;
   const now = Date.now();
   // v2 rules: retry earlier misses once
-  if ((lib.twinsVer || 1) < 2) { lib.twinsVer = 2; lib.twinsAt = 0; lib.twinMiss = {}; }
+  if ((lib.twinsVer || 1) < 3) { lib.twinsVer = 3; lib.twinsAt = 0; lib.twinMiss = {}; }
   if (now - (lib.twinsAt || 0) < 6 * 3600e3) return;
   lib.twinsAt = now; lib.twinMiss = lib.twinMiss || {};
   buildTypeGuess();
@@ -584,8 +584,10 @@ async function findAudioTwins() {
     const fc = lib.channels[feedCh]; if (!fc || !fc.url) continue;
     if (!st.audioTwins[ytCh] || st.audioTwins[ytCh].url !== fc.url) st.audioTwins[ytCh] = { url: fc.url, title: (lib.channels[ytCh] || {}).title || fc.title, on: true, at: now, linked: true };
   }
-  const want = Object.values(lib.channels).filter(c => c.kind !== 'rss' && c.subscribed !== false && c.included !== false && showType(c.id) === 'podcast'
-    && !st.audioTwins[c.id] && !(lib.twinMiss[c.id] > now - 14 * 864e5)).slice(0, 60);
+  // Every YouTube show you follow (podcast-type first); any that also publish a podcast feed come into the car.
+  const want = Object.values(lib.channels).filter(c => c.kind !== 'rss' && c.subscribed !== false && c.included !== false
+    && !st.audioTwins[c.id] && !(lib.twinMiss[c.id] > now - 14 * 864e5))
+    .sort((a, b) => (showType(b.id) === 'podcast') - (showType(a.id) === 'podcast')).slice(0, 150);
   await pool(want, 4, async c => {
     const name = c.kind === 'yt' ? c.title : c.title;
     try {
