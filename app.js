@@ -653,12 +653,24 @@ function render() {
   list.innerHTML = html;
 }
 
+// Creator list follows the tab: Podcasts shows only podcast shows, YouTube only YouTube shows,
+// Shorts only channels that have Shorts, Favorites only shows you have favorites from.
+function creatorFits(c) {
+  if (ui.kind === 'podcast' || ui.kind === 'youtube') return showType(c.id) === ui.kind;
+  if (ui.kind === 'shorts') return c.kind !== 'rss' && shortsChans.has(c.id);
+  if (ui.kind === 'favorites') return favChans.has(c.id) || isFavShow(c.id);
+  return true;
+}
+let shortsChans = new Set(), favChans = new Set();
 function fillChannelFilter() {
+  buildTypeGuess();
+  shortsChans = new Set(Object.values(lib.episodes).filter(e => e.src !== 'rss' && e.dur > 0 && e.dur <= 180).map(e => e.ch));
+  favChans = new Set(Object.keys(st.fav).map(id => (lib.episodes[id] || {}).ch).filter(Boolean));
   const sel = $('#fChannel');
-  const chans = Object.values(lib.channels).filter(c => c.included !== false && c.subscribed !== false && (ui.kind === 'all' || showType(c.id) === ui.kind))
+  const chans = Object.values(lib.channels).filter(c => c.included !== false && c.subscribed !== false && creatorFits(c))
     .sort((a, b) => a.title.localeCompare(b.title));
   sel.innerHTML = '<option value="">All creators</option>' + chans.map(c => `<option value="${esc(c.id)}">${esc(c.title)}</option>`).join('');
-  if (ui.channel && !lib.channels[ui.channel]) ui.channel = '';
+  if (ui.channel && !chans.some(c => c.id === ui.channel)) ui.channel = '';
   sel.value = ui.channel;
 }
 
