@@ -83,8 +83,7 @@ input:focus-visible, select:focus-visible, .btn:focus-visible, .card button:focu
   border-bottom: 1px solid var(--border);
 }
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 17px; letter-spacing: -.01em; }
-.logo { width: 22px; height: 22px; border-radius: 6px; background: var(--accent); position: relative; }
-.logo::after { content: ""; position: absolute; left: 8px; top: 6px; border-left: 8px solid var(--accent-text); border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
+.logo { width: 24px; height: 24px; display: block; }
 .sync-status { margin-left: auto; color: var(--muted); font-size: 13px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 /* Layout */
