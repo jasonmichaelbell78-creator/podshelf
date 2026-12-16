@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 33; // bumped on every release; must match version.json
+const APP_VERSION = 34; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -521,7 +521,7 @@ let shortsQ = [], shortsI = 0, shortsPlayer = null, shortsStart = 0, wheelLock =
 async function openShorts(id) {
   shortsQ = lastItems.slice(); shortsI = Math.max(0, shortsQ.findIndex(e => e.id === id));
   try { player && player.pauseVideo && player.pauseVideo(); media().pause(); } catch {}
-  $('#shortsView').hidden = false; document.body.classList.add('noscroll');
+  $('#shortsView').hidden = false; document.body.classList.add('noscroll'); pushLayer('shorts');
   await loadYT();
   showShort();
 }
@@ -552,7 +552,8 @@ function nextShort(d, ended) {
   const n = shortsI + d; if (n < 0) return; if (n >= shortsQ.length) { toast('That\'s all the Shorts for now.'); return; }
   shortsI = n; showShort();
 }
-function closeShorts() {
+function closeShorts(fromBack) {
+  if (!fromBack) popLayer('shorts');
   setTimeout(() => { if (updatePending) applyUpdate(); }, 500);
   leaveShort();
   try { shortsPlayer && shortsPlayer.stopVideo && shortsPlayer.stopVideo(); } catch {}
@@ -560,7 +561,7 @@ function closeShorts() {
 }
 function bindShorts() {
   const v = $('#shortsView');
-  $('#shortClose').addEventListener('click', closeShorts);
+  $('#shortClose').addEventListener('click', () => closeShorts());
   $('#shortUp').addEventListener('click', () => nextShort(-1));
   $('#shortDown').addEventListener('click', () => nextShort(1));
   $('#shortFav').addEventListener('click', () => { const e = shortsQ[shortsI]; if (!e) return; toggleFav(e.id); $('#shortFav').textContent = st.fav[e.id] ? '★' : '☆'; });
@@ -751,6 +752,7 @@ async function play(id) {
   if (e.src === 'rss') { link.href = e.link || e.media; link.textContent = 'Source ↗'; }
   else { link.href = `https://www.youtube.com/watch?v=${encodeURIComponent(e.id)}`; link.textContent = 'YouTube ↗'; }
   updatePlayerButtons();
+  if ($('#playerWrap').hidden) pushLayer('player');
   $('#playerWrap').hidden = false;
   setView('episodes');
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -830,7 +832,8 @@ function saveProgress(push = true) {
   if (d && (t / d > 0.95 || d - t < 30) && !st.watched[current.id]) { st.watched[current.id] = Date.now(); delete st.unwatched[current.id]; }
   if (push) saveState(); else { store.set('state', st); cloudPending = true; }
 }
-function closePlayer() {
+function closePlayer(fromBack) {
+  if (!fromBack) popLayer('player');
   setTimeout(() => { if (updatePending) applyUpdate(); }, 500);
   saveProgress(); clearInterval(tick);
   try { player && player.stopVideo && player.stopVideo(); } catch {}
@@ -1258,7 +1261,7 @@ function openSettings() {
   $('#sTheme').value = settings.theme || 'dark';
   const used = lib.quotaDay === today() ? lib.quotaUsed : 0;
   $('#quotaNote').textContent = `API use today on this device: about ${used.toLocaleString()} of 10,000 free daily units. A sync costs about 1 unit per show; a suggestions refresh about 100 per topic.`;
-  $('#settingsDlg').showModal();
+  $('#settingsDlg').returnValue = ''; $('#settingsDlg').showModal(); pushLayer('settings');
 }
 function renderShows() {
   buildTypeGuess();
@@ -1298,8 +1301,38 @@ async function addAndLoad(list, onProgress) {
   return { added: good.length, skipped: list.length - todo.length, bad };
 }
 
+/* ---------- Back button (phones and tablets) ---------- */
+// Opening the player, Shorts, a dialog, or For you adds a step to the back history, so the device's back button
+// closes that layer instead of leaving the app. Closing it with an on-screen button removes the step again.
+let backPending = false, queuedLayer = null;
+function pushLayer(name) {
+  if (backPending) { queuedLayer = name; return; }
+  if (history.state && history.state.layer === name) return;
+  history.pushState({ layer: name }, '');
+}
+function popLayer(name) {
+  if (history.state && history.state.layer === name) { backPending = true; history.back(); }
+}
+function closeTopLayer() {
+  if (!$('#shortsView').hidden) return closeShorts(true);
+  for (const d of ['#showsDlg', '#settingsDlg']) if ($(d).open) { $(d).close('back'); return; }
+  if (!$('#playerWrap').hidden) return closePlayer(true);
+  if ($('#layout').dataset.view === 'recs') return setView('episodes', true);
+}
+window.addEventListener('popstate', () => {
+  if (backPending) { backPending = false; if (queuedLayer) { const q = queuedLayer; queuedLayer = null; pushLayer(q); } return; }
+  closeTopLayer();
+});
+// A dialog closed by its own buttons or Escape takes its back step with it.
+for (const [sel, name] of [['#settingsDlg', 'settings'], ['#showsDlg', 'shows']]) {
+  $(sel).addEventListener('close', () => { if ($(sel).returnValue !== 'back') popLayer(name); });
+}
+
 /* ---------- View switching (phone / tablet) ---------- */
-function setView(v) {
+function setView(v, fromBack) {
+  const was = $('#layout').dataset.view;
+  if (v === 'recs' && was !== 'recs') pushLayer('recs');
+  if (v !== 'recs' && was === 'recs' && !fromBack) popLayer('recs');
   $('#layout').dataset.view = v;
   document.querySelectorAll('.tabbar [data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === v));
   if (v === 'recs') renderRecs();
@@ -1376,7 +1409,7 @@ function bind() {
 
   $('#nowSave').addEventListener('click', () => { if (!current) return; if (!lib.episodes[current.id] && !st.saved[current.id]) lib.episodes[current.id] = { ...current, dur: current.dur || null }; toggleSaved(current.id); saveLib(); updatePlayerButtons(); render(); });
   $('#nowWatched').addEventListener('click', () => { if (!current) return; setWatched(current.id, !st.watched[current.id]); updatePlayerButtons(); render(); });
-  $('#closePlayer').addEventListener('click', closePlayer);
+  $('#closePlayer').addEventListener('click', () => closePlayer());
   $('#nowFav').addEventListener('click', () => { if (!current) return; toggleFav(current.id); updatePlayerButtons(); render(); });
   $('#speedBtn').addEventListener('click', cycleSpeed);
   bindMedia();
@@ -1498,7 +1531,7 @@ function bind() {
     removeFeed(b.dataset.remove); renderShows(); toast('Podcast removed.');
   });
 
-  const openShows = () => { showsChanged = false; $('#showsQ').value = ''; renderShows(); $('#showsDlg').showModal(); if (document.activeElement) document.activeElement.blur(); };
+  const openShows = () => { showsChanged = false; $('#showsQ').value = ''; renderShows(); $('#showsDlg').returnValue = ''; $('#showsDlg').showModal(); pushLayer('shows'); if (document.activeElement) document.activeElement.blur(); };
   $('#showsBtn').addEventListener('click', openShows);
   $('#tabShows').addEventListener('click', openShows);
   $('#showsQ').addEventListener('input', renderShows);
