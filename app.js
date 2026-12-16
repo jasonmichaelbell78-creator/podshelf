@@ -18,7 +18,10 @@ const store = {
   del(k) { try { localStorage.removeItem('ps.' + k); } catch {} }
 };
 
+// Built-in Google OAuth Client ID (not a secret; it only works from this site's address). Settings can override it.
+const DEFAULT_CLIENT_ID = '296233777009-5fr0p8fmjurhm2jbbmcbu4fg37e8o0va.apps.googleusercontent.com';
 const settings = Object.assign({ clientId: '', perChannel: 15, interests: '' }, store.get('settings', {}));
+if (!settings.clientId) settings.clientId = DEFAULT_CLIENT_ID;
 let lib = Object.assign({ channels: {}, episodes: {}, lastSync: 0, quotaDay: '', quotaUsed: 0 }, store.get('lib', {}));
 // watched/saved hold "turned on" times; unwatched/unsaved hold "turned off" times, so devices can merge correctly.
 let st = Object.assign({ watched: {}, saved: {}, unwatched: {}, unsaved: {}, progress: {}, hiddenRec: {}, showPrefs: {}, savedMeta: {} }, store.get('state', {}));
