@@ -592,6 +592,7 @@ function cardHtml(e) {
 function render() {
   buildTypeGuess();
   document.querySelectorAll('#kindSeg button').forEach(b => b.classList.toggle('on', b.dataset.kind === ui.kind));
+  $('#fLen').closest('label').hidden = ui.kind === 'shorts'; // the Length filter doesn't apply to Shorts
   const hasLib = Object.keys(lib.episodes).length > 0;
   $('#setupCard').hidden = !!settings.clientId || DEMO;
   const items = filtered();
