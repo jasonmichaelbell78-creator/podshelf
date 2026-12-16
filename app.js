@@ -1,4 +1,5 @@
 'use strict';
+const APP_VERSION = 28; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -552,6 +553,7 @@ function nextShort(d, ended) {
   shortsI = n; showShort();
 }
 function closeShorts() {
+  setTimeout(() => { if (updatePending) applyUpdate(); }, 500);
   leaveShort();
   try { shortsPlayer && shortsPlayer.stopVideo && shortsPlayer.stopVideo(); } catch {}
   $('#shortsView').hidden = true; document.body.classList.remove('noscroll'); render();
@@ -822,6 +824,7 @@ function saveProgress(push = true) {
   if (push) saveState(); else { store.set('state', st); cloudPending = true; }
 }
 function closePlayer() {
+  setTimeout(() => { if (updatePending) applyUpdate(); }, 500);
   saveProgress(); clearInterval(tick);
   try { player && player.stopVideo && player.stopVideo(); } catch {}
   const m = media(); m.pause(); m.removeAttribute('src'); m.load(); m.dataset.id = '';
@@ -1539,6 +1542,37 @@ if (!DEMO && settings.clientId && tokenValid()) {
 setInterval(idleStatus, 60e3);
 if (!DEMO) refreshFeeds(false).catch(() => {});
 
+/* ---------- Auto-update: check for a new version on open, on return to the app, and every 10 minutes ---------- */
+let swReg = null, updatePending = false;
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-  navigator.serviceWorker.register('sw.js').catch(e => console.warn('Service worker not registered', e));
+  navigator.serviceWorker.register('sw.js').then(r => { swReg = r; }).catch(e => console.warn('Service worker not registered', e));
 }
+// Don't yank the page out from under you mid-episode: wait until nothing is playing.
+function busyPlaying() {
+  if (!$('#shortsView').hidden) return true;
+  if (!current) return false;
+  if (mode === 'rss') return !media().paused;
+  try { return player && player.getPlayerState && player.getPlayerState() === YT.PlayerState.PLAYING; } catch { return false; }
+}
+function applyUpdate() {
+  if (busyPlaying()) { updatePending = true; return; }
+  saveProgress(true);
+  // Guard against a reload loop if the new version hasn't fully reached this device yet.
+  const last = store.get('reloadedAt', 0);
+  if (Date.now() - last < 60e3) return;
+  store.set('reloadedAt', Date.now());
+  location.reload();
+}
+async function checkForUpdate() {
+  if (DEMO || !navigator.onLine) return;
+  try {
+    if (swReg) swReg.update().catch(() => {});
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const { v } = await r.json();
+    if (Number(v) > APP_VERSION) applyUpdate();
+  } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
+setInterval(() => { if (updatePending && !busyPlaying()) applyUpdate(); else checkForUpdate(); }, 10 * 60e3);
+setTimeout(checkForUpdate, 1500);
