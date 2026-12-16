@@ -365,3 +365,4 @@ body.noscroll { overflow: hidden; }
 #layoutSeg button { min-height: 34px; }
 .card-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 @media (max-width: 600px) { #layoutSeg { grid-column: 1 / -1; display: flex; } #layoutSeg button { flex: 1; justify-content: center; } }
+.ask-claude { align-self: flex-start; }
