@@ -11,7 +11,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="styles.css?v=10">
+<link rel="stylesheet" href="styles.css?v=12">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -55,6 +55,9 @@
     </section>
 
     <div class="toolbar" id="toolbar">
+      <div class="seg" id="kindSeg" role="group" aria-label="Show type">
+        <button type="button" data-kind="all">All</button><button type="button" data-kind="podcast">Podcasts</button><button type="button" data-kind="youtube">YouTube</button>
+      </div>
       <input id="q" type="search" placeholder="Search episodes or shows" aria-label="Search">
       <div class="filters">
         <label><span>Show</span>
@@ -155,16 +158,17 @@
     <h2>Shows</h2>
     <section class="add-box">
       <h3>Add a podcast</h3>
-      <p class="muted">Search podcasts by name, or paste a feed link, an Apple Podcasts link, or a YouTube playlist or channel link (follow just one show from a channel, no subscribing needed). Episodes on both YouTube and a feed appear once, as the video.</p>
+      <div class="seg" id="addModeSeg" role="group" aria-label="Search for"><button type="button" data-mode="shows" class="on">Shows</button><button type="button" data-mode="episodes">Episodes</button></div>
+      <p class="muted">Search by name or subject, or paste a podcast, Apple Podcasts, or YouTube channel/playlist link. Episodes mode finds single episodes on any subject.</p>
       <div class="row">
-        <input id="addQ" type="search" placeholder="Show name, or a podcast or YouTube link" autocomplete="off">
+        <input id="addQ" type="search" placeholder="Show name or subject, or a podcast or YouTube link" autocomplete="off">
         <button id="addFind" class="btn primary small" type="button">Find</button>
       </div>
       <div id="addResults" class="add-results"></div>
       <p class="muted">Have a list exported from another podcast app? <button id="opmlBtn" type="button" class="linkish">Import OPML file</button><input id="opmlFile" type="file" accept=".opml,.xml,text/xml,application/xml" hidden></p>
     </section>
     <h3>Your shows</h3>
-    <p class="muted">Untick channels that aren't podcasts. Their episodes stay hidden and aren't checked on sync.</p>
+    <p class="muted">Mark each show as a Podcast or a YouTube show, then switch between them with the buttons above your list. Untick a show to hide it completely (it isn't checked on sync).</p>
     <div class="row">
       <input id="showsQ" type="search" placeholder="Filter shows">
       <button id="showsAll" class="btn small" type="button">All</button>
@@ -177,6 +181,6 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="app.js?v=10"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>

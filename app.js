@@ -29,7 +29,7 @@ let lib = Object.assign({ channels: {}, episodes: {}, lastSync: 0, quotaDay: '',
 let st = Object.assign({ watched: {}, saved: {}, unwatched: {}, unsaved: {}, progress: {}, hiddenRec: {}, showPrefs: {}, savedMeta: {}, feeds: {}, follows: {} }, store.get('state', {}));
 let recs = store.get('recs', { items: [], at: 0 });
 let auth = store.get('auth', { token: null, exp: 0 });
-const ui = Object.assign({ q: '', show: 'all', channel: '', len: 'noshorts', posted: 'all', sort: 'new' }, store.get('ui', {}));
+const ui = Object.assign({ q: '', kind: 'all', show: 'all', channel: '', len: 'noshorts', posted: 'all', sort: 'new' }, store.get('ui', {}));
 let shown = PAGE;
 let syncing = false;
 
@@ -375,6 +375,19 @@ async function resolveYouTubeLink(link) {
   } while (pt && n < 6);
   return { channel: ch.snippet.title, subscribed: !!(lib.channels[chId] && lib.channels[chId].subscribed !== false), playlists };
 }
+// Episode search across all podcasts (Apple's public directory; free, no YouTube allowance used).
+async function searchEpisodes(term) {
+  const r = await fetch(`https://itunes.apple.com/search?media=podcast&entity=podcastEpisode&limit=25&term=${encodeURIComponent(term)}`);
+  if (!r.ok) throw new Error('Episode search is not responding. Try again in a minute.');
+  const j = await r.json();
+  return (j.results || []).filter(x => x.episodeUrl).map(x => ({
+    id: 'ep:' + x.trackId, src: 'rss', media: x.episodeUrl,
+    kind: /video/i.test(x.episodeContentType || '') || isVideo('', x.episodeUrl) ? 'video' : 'audio',
+    title: x.trackName, chTitle: x.collectionName, feedUrl: x.feedUrl || '',
+    at: Date.parse(x.releaseDate) || 0, dur: x.trackTimeMillis ? Math.round(x.trackTimeMillis / 1000) : null,
+    img: x.artworkUrl160 || x.artworkUrl600 || x.artworkUrl60 || '', link: x.trackViewUrl || '', desc: stripHtml(x.shortDescription || x.description || '').slice(0, 200)
+  }));
+}
 // YouTube name search: channels and playlists (costs 100 of the 10,000 daily API units).
 async function searchYouTube(q) {
   const j = await api('search', { part: 'snippet', q, type: 'channel,playlist', maxResults: 10 }, 100);
@@ -418,6 +431,28 @@ function prune() {
 const LEN_MIN = { any: 0, noshorts: 181, '20': 1200, '45': 2700, '90': 5400 };
 function inProgress(id) { const p = st.progress[id]; return !!p && p.t > 30 && !st.watched[id]; }
 
+/* ---------- Podcast vs. YouTube show labels ---------- */
+// Each show is a "podcast" or a "youtube" show. You set it in Shows (synced); until then the app makes a guess.
+let typeGuess = {};
+function buildTypeGuess() {
+  const durs = {};
+  for (const e of Object.values(lib.episodes)) if (e.dur && e.dur > 180) (durs[e.ch] = durs[e.ch] || []).push(e.dur);
+  const linkedYt = new Set(Object.values(lib.feedLinks || {}));
+  typeGuess = {};
+  for (const c of Object.values(lib.channels)) {
+    let t = 'youtube';
+    if (c.kind === 'rss' || c.kind === 'yt' || linkedYt.has(c.id) || /podcast|radio|\bshow\b|talk/i.test(c.title)) t = 'podcast';
+    else { const d = (durs[c.id] || []).sort((a, b) => a - b); if (d.length >= 3 && d[d.length >> 1] >= 35 * 60) t = 'podcast'; }
+    typeGuess[c.id] = t;
+  }
+}
+function showType(id) { const p = st.showPrefs[id]; return (p && p.type) || typeGuess[id] || 'youtube'; }
+function setShowType(id, type) {
+  const p = st.showPrefs[id] || {};
+  st.showPrefs[id] = { ...p, on: p.on !== undefined ? p.on : (lib.channels[id] ? lib.channels[id].included !== false : true), type, at: Date.now() };
+  saveState();
+}
+
 function filtered() {
   const q = ui.q.trim().toLowerCase();
   const minLen = LEN_MIN[ui.len] || 0;
@@ -429,6 +464,7 @@ function filtered() {
     if (!chOn && !(ui.show === 'saved' && st.saved[e.id])) return false;
     if (e.live === 'upcoming' || e.dup) return false;
     if (ui.channel && e.ch !== ui.channel) return false;
+    if (ui.kind !== 'all' && chOn && showType(e.ch) !== ui.kind) return false;
     if (minLen && e.live !== 'live' && e.dur != null && e.dur < minLen) return false;
     if (now - e.at > maxAge) return false;
     const w = !!st.watched[e.id];
@@ -475,6 +511,8 @@ function cardHtml(e) {
 }
 
 function render() {
+  buildTypeGuess();
+  document.querySelectorAll('#kindSeg button').forEach(b => b.classList.toggle('on', b.dataset.kind === ui.kind));
   const hasLib = Object.keys(lib.episodes).length > 0;
   $('#setupCard').hidden = !!settings.clientId || DEMO;
   const items = filtered();
@@ -513,7 +551,7 @@ function render() {
 
 function fillChannelFilter() {
   const sel = $('#fChannel');
-  const chans = Object.values(lib.channels).filter(c => c.included !== false && c.subscribed !== false)
+  const chans = Object.values(lib.channels).filter(c => c.included !== false && c.subscribed !== false && (ui.kind === 'all' || showType(c.id) === ui.kind))
     .sort((a, b) => a.title.localeCompare(b.title));
   sel.innerHTML = '<option value="">All creators</option>' + chans.map(c => `<option value="${esc(c.id)}">${esc(c.title)}</option>`).join('');
   if (ui.channel && !lib.channels[ui.channel]) ui.channel = '';
@@ -926,6 +964,7 @@ function openSettings() {
   $('#settingsDlg').showModal();
 }
 function renderShows() {
+  buildTypeGuess();
   const q = $('#showsQ').value.trim().toLowerCase();
   const counts = {};
   for (const e of Object.values(lib.episodes)) counts[e.ch] = (counts[e.ch] || 0) + 1;
@@ -935,6 +974,7 @@ function renderShows() {
       <input type="checkbox" data-ch="${esc(c.id)}" ${c.included !== false ? 'checked' : ''}>
       ${c.thumb ? `<img src="${esc(c.thumb)}" alt="" loading="lazy">` : '<img alt="">'}
       <span class="show-name">${esc(c.title)}${c.kind === 'rss' ? ' <em class="tag">Feed</em>' : c.kind === 'yt' ? ` <em class="tag">Playlist</em><br><small>${esc(c.owner || '')}</small>` : ''}${c.error ? `<br><small class="err">${esc(c.error)}</small>` : ''}</span>
+      <span class="seg mini" role="group" aria-label="Show type"><button type="button" data-type="podcast" data-ch="${esc(c.id)}" class="${showType(c.id) === 'podcast' ? 'on' : ''}">Podcast</button><button type="button" data-type="youtube" data-ch="${esc(c.id)}" class="${showType(c.id) === 'youtube' ? 'on' : ''}">YouTube</button></span>
       <small>${counts[c.id] || 0}</small>${c.kind === 'rss' ? `<button type="button" class="x" data-remove="${esc(c.url)}" aria-label="Remove ${esc(c.title)}">×</button>` : c.kind === 'yt' ? `<button type="button" class="x" data-unfollow="${esc(c.playlistId)}" aria-label="Remove ${esc(c.title)}">×</button>` : ''}</label>`).join('')
     : `<p class="muted" style="padding:12px">${Object.keys(lib.channels).length ? 'No shows match.' : 'Sync to load your YouTube subscriptions, or add a podcast above.'}</p>`;
 }
@@ -1005,6 +1045,10 @@ function bind() {
     const el = $(sel); el.value = ui[key];
     el.addEventListener('change', () => { ui[key] = el.value; shown = PAGE; saveUi(); render(); });
   };
+  $('#kindSeg').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-kind]'); if (!b) return;
+    ui.kind = b.dataset.kind; ui.channel = ''; shown = PAGE; saveUi(); fillChannelFilter(); render();
+  });
   bindSel('#fShow', 'show'); bindSel('#fChannel', 'channel'); bindSel('#fLen', 'len'); bindSel('#fPosted', 'posted'); bindSel('#fSort', 'sort');
   let qt; $('#q').addEventListener('input', ev => { clearTimeout(qt); qt = setTimeout(() => { ui.q = ev.target.value; shown = PAGE; render(); }, 150); });
 
@@ -1040,6 +1084,15 @@ function bind() {
     else if (r.skipped) addResults.innerHTML = '<p class="muted">That podcast is already added.</p>';
     else addResults.innerHTML = `<p class="muted err">Not added: ${esc(r.bad[0].why)}</p>`;
   };
+  let addMode = 'shows', lastEpisodeResults = [];
+  $('#addModeSeg').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-mode]'); if (!b) return;
+    addMode = b.dataset.mode;
+    document.querySelectorAll('#addModeSeg button').forEach(x => x.classList.toggle('on', x === b));
+    $('#addQ').placeholder = addMode === 'episodes' ? 'A subject or guest, like "black holes"' : 'Show name or subject, or a podcast or YouTube link';
+    addResults.innerHTML = '';
+    if ($('#addQ').value.trim()) doFind();
+  });
   const doFind = async () => {
     const v = $('#addQ').value.trim(); if (!v) return;
     addResults.innerHTML = '<p class="muted">Looking…</p>';
@@ -1051,6 +1104,16 @@ function bind() {
       }
       if (/(^|\/\/|\.)(youtube\.com|youtu\.be)\//i.test(v)) return showChannelPlaylists(v);
       if (/^https?:\/\//i.test(v)) return addOne({ url: v });
+      if (addMode === 'episodes') {
+        const eps = await searchEpisodes(v);
+        lastEpisodeResults = eps;
+        addResults.innerHTML = eps.length ? '<h4>Episodes</h4>' + eps.map((e, i) => `<div class="add-row ep">
+            ${e.img ? `<img src="${esc(e.img)}" alt="">` : '<img alt="">'}
+            <span><b>${esc(e.title)}</b><br><small>${esc(e.chTitle)}${e.at ? ' · ' + esc(ago(e.at)) : ''}${e.dur ? ' · ' + fmtDur(e.dur) : ''}${e.kind === 'video' ? ' · video' : ''}</small></span>
+            <span class="ep-actions"><button type="button" class="btn small" data-epplay="${i}">Play</button>${e.feedUrl ? (st.feeds[e.feedUrl] && st.feeds[e.feedUrl].on ? '<em class="tag">Following</em>' : `<button type="button" class="btn small" data-add="${esc(e.feedUrl)}" data-title="${esc(e.chTitle)}">Follow show</button>`) : ''}</span>
+          </div>`).join('') : '<p class="muted">No episodes found. Try other words.</p>';
+        return;
+      }
       // Name search: podcasts (Apple's free public directory) and YouTube, side by side
       const [pods, yt] = await Promise.all([
         searchPodcasts(v).catch(() => []),
@@ -1085,6 +1148,8 @@ function bind() {
   $('#addFind').addEventListener('click', doFind);
   $('#addQ').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); doFind(); } });
   addResults.addEventListener('click', async ev => {
+    const pb = ev.target.closest('[data-epplay]');
+    if (pb) { const e = lastEpisodeResults[Number(pb.dataset.epplay)]; if (e) { extraMeta[e.id] = e; $('#showsDlg').close(); play(e.id); } return; }
     const cb = ev.target.closest('[data-chan]');
     if (cb) { try { await showChannelPlaylists('https://www.youtube.com/channel/' + cb.dataset.chan); } catch (e) { addResults.innerHTML = `<p class="muted">${esc(e.message || e)}</p>`; } return; }
     const fb = ev.target.closest('[data-follow]');
@@ -1114,6 +1179,8 @@ function bind() {
     ev.target.value = '';
   });
   $('#showsList').addEventListener('click', ev => {
+    const tb = ev.target.closest('[data-type]');
+    if (tb) { ev.preventDefault(); setShowType(tb.dataset.ch, tb.dataset.type); showsChanged = true; renderShows(); return; }
     const u = ev.target.closest('[data-unfollow]');
     if (u) { ev.preventDefault(); unfollowPlaylist(u.dataset.unfollow); renderShows(); toast('Removed.'); return; }
     const b = ev.target.closest('[data-remove]'); if (!b) return;

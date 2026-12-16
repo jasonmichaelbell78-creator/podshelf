@@ -250,3 +250,20 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 
 .add-results h4 { margin: 6px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .add-row img.round { border-radius: 50%; }
+
+/* Segmented controls */
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface); align-self: flex-start; }
+.seg button { border: 0; background: none; padding: 0 14px; min-height: 34px; cursor: pointer; font-size: 14px; color: var(--muted); font-weight: 600; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button.on { background: var(--accent); color: var(--accent-text); }
+.seg.mini { flex: none; border-radius: 7px; }
+.seg.mini button { min-height: 26px; padding: 0 8px; font-size: 11.5px; }
+@media (max-width: 600px) { #kindSeg { display: flex; align-self: stretch; } #kindSeg button { flex: 1; } .show-row { flex-wrap: wrap; } }
+.add-row.ep span:first-of-type { flex: 1; }
+.ep-actions { display: flex; gap: 6px; flex: none !important; }
+@media (max-width: 600px) { .add-row.ep { flex-wrap: wrap; } .ep-actions { width: 100%; justify-content: flex-end; } }
+@media (max-width: 600px) {
+  .show-row .show-name { flex: 1 1 calc(100% - 64px); }
+  .show-row .seg.mini { margin-left: 56px; }
+  .show-row > small { margin-left: auto; }
+}
