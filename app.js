@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 38; // bumped on every release; must match version.json
+const APP_VERSION = 39; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -513,6 +513,24 @@ const CLIP_PAGES = [
   [/memphis_wmfsfm-giannotto_&_jeffrey/, 'https://www.audacy.com/stations/929espn/shows/jeffrey-wright-company-62343'],
   [/memphis_wmfsfm-jason_&_john/, 'https://www.audacy.com/stations/929espn/shows/jj-show-d685f']
 ];
+// Show a web page inside the app, full screen, with a way out to the real browser.
+function openWeb(url, title) {
+  $('#webTitle').textContent = title || '';
+  $('#webOut').href = browserUrl(url);
+  $('#webFrame').src = url;
+  $('#webView').hidden = false; document.body.classList.add('noscroll');
+  pushLayer('web');
+}
+function closeWeb(fromBack) {
+  if (!fromBack) popLayer('web');
+  $('#webView').hidden = true; $('#webFrame').src = 'about:blank'; document.body.classList.remove('noscroll');
+}
+// On Android, open the site in Chrome itself, not a station's app that may grab the link.
+function browserUrl(url) {
+  if (!/Android/i.test(navigator.userAgent)) return url;
+  const u = new URL(url);
+  return `intent://${u.host}${u.pathname}${u.search}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(url)};end`;
+}
 function clipsUrl(chId) { const c = lib.channels[chId]; if (!c || !c.url) return ''; const m = CLIP_PAGES.find(([re]) => re.test(c.url)); return m ? m[1] : ''; }
 // YouTube thumbnails: sharp versions where the picture is big. Not every video has the full-HD one,
 // so each image falls back step by step (maxres -> sd -> hq -> mq) if a size is missing.
@@ -626,7 +644,7 @@ function cardHtml(e) {
     <div class="card-body">
       <div class="card-main">
       <button class="card-title" data-act="play">${esc(e.title)}</button>
-      <div class="card-sub"><span>${esc(ch.title)}</span><span>·</span><span>${esc(ago(e.at))}</span>${e.dur ? `<span class="card-len">· ${fmtDur(e.dur)}</span>` : ''}${e.src === 'rss' ? `<span class="card-len">· ${e.kind === 'video' ? 'video' : 'audio'}</span>` : ''}${inProgress(e.id) && p.d ? `<span>· ${fmtDur(Math.max(0, p.d - p.t))} left</span>` : ''}${clipsUrl(e.ch) ? `<a class="clips-link" href="${clipsUrl(e.ch)}" target="_blank" rel="noopener">· Clips on Audacy ↗</a>` : ''}</div>
+      <div class="card-sub"><span>${esc(ch.title)}</span><span>·</span><span>${esc(ago(e.at))}</span>${e.dur ? `<span class="card-len">· ${fmtDur(e.dur)}</span>` : ''}${e.src === 'rss' ? `<span class="card-len">· ${e.kind === 'video' ? 'video' : 'audio'}</span>` : ''}${inProgress(e.id) && p.d ? `<span>· ${fmtDur(Math.max(0, p.d - p.t))} left</span>` : ''}${clipsUrl(e.ch) ? `<button type="button" class="clips-link" data-act="clips">· Clips</button>` : ''}</div>
       ${e.desc ? `<p class="card-desc">${esc(e.desc)}</p>` : ''}
       </div>
       <div class="card-actions">
@@ -1338,6 +1356,7 @@ function popLayer(name) {
   if (history.state && history.state.layer === name) { backPending = true; history.back(); }
 }
 function closeTopLayer() {
+  if (!$('#webView').hidden) return closeWeb(true);
   if (!$('#shortsView').hidden) return closeShorts(true);
   for (const d of ['#showsDlg', '#settingsDlg']) if ($(d).open) { $(d).close('back'); return; }
   if (!$('#playerWrap').hidden) return closePlayer(true);
@@ -1418,6 +1437,7 @@ function bind() {
     const id = b.closest('[data-id]').dataset.id;
     if (b.dataset.act === 'play') play(id);
     if (b.dataset.act === 'short') openShorts(id);
+    if (b.dataset.act === 'clips') { const e = lib.episodes[id]; openWeb(clipsUrl(e.ch), (lib.channels[e.ch] || {}).title + ' clips'); }
     if (b.dataset.act === 'fav') { toggleFav(id); render(); updatePlayerButtons(); }
     if (b.dataset.act === 'save') { toggleSaved(id); render(); updatePlayerButtons(); }
     if (b.dataset.act === 'watched') { setWatched(id, !st.watched[id]); render(); updatePlayerButtons(); }
@@ -1434,6 +1454,7 @@ function bind() {
   $('#nowSave').addEventListener('click', () => { if (!current) return; if (!lib.episodes[current.id] && !st.saved[current.id]) lib.episodes[current.id] = { ...current, dur: current.dur || null }; toggleSaved(current.id); saveLib(); updatePlayerButtons(); render(); });
   $('#nowWatched').addEventListener('click', () => { if (!current) return; setWatched(current.id, !st.watched[current.id]); updatePlayerButtons(); render(); });
   $('#closePlayer').addEventListener('click', () => closePlayer());
+  $('#webClose').addEventListener('click', () => closeWeb());
   $('#nowFav').addEventListener('click', () => { if (!current) return; toggleFav(current.id); updatePlayerButtons(); render(); });
   $('#speedBtn').addEventListener('click', cycleSpeed);
   bindMedia();

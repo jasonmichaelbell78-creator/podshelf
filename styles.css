@@ -366,5 +366,11 @@ body.noscroll { overflow: hidden; }
 .card-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 @media (max-width: 600px) { #layoutSeg { grid-column: 1 / -1; display: flex; } #layoutSeg button { flex: 1; justify-content: center; } }
 .ask-claude { align-self: flex-start; }
-.clips-link { color: var(--accent); text-decoration: none; font-weight: 600; }
+.clips-link { color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; font: inherit; font-weight: 600; }
 .clips-link:hover { text-decoration: underline; }
+
+/* In-app web page (show clips) */
+.web-view { position: fixed; inset: 0; z-index: 55; background: var(--bg); display: flex; flex-direction: column; }
+.web-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); border-bottom: 1px solid var(--border); background: var(--surface); }
+.web-bar b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#webFrame { flex: 1; width: 100%; border: 0; background: #fff; }

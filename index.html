@@ -13,7 +13,7 @@
 <link rel="icon" type="image/svg+xml" href="icons/logo.svg">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="styles.css?v=38">
+<link rel="stylesheet" href="styles.css?v=39">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -215,8 +215,17 @@
   </div>
 </div>
 
+<div id="webView" class="web-view" hidden>
+  <div class="web-bar">
+    <b id="webTitle"></b>
+    <a id="webOut" class="btn small" target="_blank" rel="noopener">Open in browser ↗</a>
+    <button id="webClose" class="btn small" type="button" aria-label="Close">✕</button>
+  </div>
+  <iframe id="webFrame" title="Show clips" allow="autoplay; encrypted-media" referrerpolicy="no-referrer-when-downgrade"></iframe>
+</div>
+
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="app.js?v=38"></script>
+<script src="app.js?v=39"></script>
 </body>
 </html>
