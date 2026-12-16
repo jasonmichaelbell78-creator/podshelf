@@ -13,7 +13,7 @@
 <link rel="icon" type="image/svg+xml" href="icons/logo.svg">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="styles.css?v=32">
+<link rel="stylesheet" href="styles.css?v=33">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -101,6 +101,11 @@
           </select>
         </label>
         <button id="showsBtn" class="btn" type="button">Shows</button>
+        <div class="seg icons" id="layoutSeg" role="group" aria-label="Layout">
+          <button type="button" data-layout="grid" title="Grid" aria-label="Grid view"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M2 2h7v7H2zM11 2h7v7h-7zM2 11h7v7H2zM11 11h7v7h-7z"/></svg></button>
+          <button type="button" data-layout="list" title="List" aria-label="List view"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M2 3h16v2H2zM2 9h16v2H2zM2 15h16v2H2z"/></svg></button>
+          <button type="button" data-layout="big" title="Large" aria-label="Large view"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M2 2h16v11H2zM2 15h16v1.5H2zM2 18h10v1.5H2z"/></svg></button>
+        </div>
       </div>
     </div>
     <div id="count" class="count"></div>
@@ -135,12 +140,6 @@
         <option value="dark">Dark</option>
         <option value="light">Light</option>
         <option value="auto">Match this device</option>
-      </select>
-    </label>
-    <label class="field"><span>Episode layout</span>
-      <select id="sLayout">
-        <option value="grid">Grid (thumbnails side by side)</option>
-        <option value="list">List (one per row, with description)</option>
       </select>
     </label>
     <label class="field"><span>Episodes to check per show, each sync</span>
@@ -215,6 +214,6 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="app.js?v=32"></script>
+<script src="app.js?v=33"></script>
 </body>
 </html>

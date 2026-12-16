@@ -320,20 +320,48 @@ body.noscroll { overflow: hidden; }
 .tag-add:hover { border-color: var(--accent); color: var(--accent); }
 .recs-more { display: flex; justify-content: center; padding: 8px 0 24px; }
 
-/* Episode descriptions: shown in List layout only */
-.card-desc { display: none; margin: 2px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.45; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.list.list-view { grid-template-columns: 1fr; gap: 12px; max-width: 1100px; }
-.list-view .card { flex-direction: row; }
-.list-view .card .thumb { width: 300px; flex: none; align-self: flex-start; }
-.list-view .card-body { padding: 12px 16px; min-width: 0; }
-.list-view .card-title { font-size: 16px; -webkit-line-clamp: 2; }
-.list-view .card-desc { display: -webkit-box; }
-.list-view .card-actions { max-width: 420px; }
-.list-view .group-head { margin-top: 14px; }
-@media (max-width: 900px) { .list-view .card .thumb { width: 220px; } }
-@media (max-width: 600px) {
-  .list-view .card .thumb { width: 42%; }
-  .list-view .card-body { padding: 8px 10px; }
-  .list-view .card-title { font-size: 13.5px; }
-  .list-view .card-desc { -webkit-line-clamp: 2; font-size: 12px; }
+/* Episode descriptions and text length: hidden in Grid */
+.card-desc { display: none; margin: 2px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.45; -webkit-box-orient: vertical; overflow: hidden; }
+.card-len { display: none; }
+
+/* List layout: text only, no pictures, one compact row per episode */
+.list.list-view { grid-template-columns: 1fr; gap: 0; max-width: 1100px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.list-view .card { flex-direction: row; align-items: center; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; box-shadow: none; }
+.list-view .card:last-of-type { border-bottom: 0; }
+.list-view .card .thumb { display: none; }
+.list-view .card-body { flex-direction: row; align-items: center; gap: 14px; padding: 10px 14px; min-width: 0; width: 100%; }
+.list-view .card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.list-view .card-title { font-size: 15px; -webkit-line-clamp: 1; }
+.list-view .card-len { display: inline; }
+.list-view .card-desc { display: -webkit-box; -webkit-line-clamp: 1; font-size: 13px; }
+.list-view .card-actions { flex: none; padding-top: 0; margin-top: 0; width: 300px; }
+.list-view .group-head { margin: 0; padding: 12px 14px 8px; background: var(--surface-2); }
+.list-view .more { margin: 12px auto; }
+@media (max-width: 700px) {
+  .list-view .card-body { flex-direction: column; align-items: stretch; gap: 6px; }
+  .list-view .card-title { -webkit-line-clamp: 2; font-size: 14px; }
+  .list-view .card-actions { width: 100%; }
 }
+
+/* Large layout: one big card per row */
+.list.big-view { grid-template-columns: 1fr; gap: 22px; max-width: 760px; margin: 0 auto; }
+.big-view .card { flex-direction: column; }
+.big-view .card .thumb { width: 100%; }
+.big-view .card-body { padding: 12px 16px 14px; }
+.big-view .card-title { font-size: 17px; -webkit-line-clamp: 3; }
+.big-view .card-desc { display: -webkit-box; -webkit-line-clamp: 3; }
+.big-view .card-actions { max-width: 420px; }
+@media (max-width: 600px) {
+  .list.big-view { gap: 14px; }
+  .big-view .card { flex-direction: column; }
+  .big-view .card .thumb { width: 100%; }
+  .big-view .card-title { font-size: 15px; }
+  .big-view .card-desc { -webkit-line-clamp: 2; font-size: 12.5px; }
+}
+.big-view .card-len { display: inline; }
+
+.seg.icons button { padding: 0 10px; display: inline-flex; align-items: center; }
+#layoutSeg { align-self: flex-end; min-height: 36px; }
+#layoutSeg button { min-height: 34px; }
+.card-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+@media (max-width: 600px) { #layoutSeg { grid-column: 1 / -1; display: flex; } #layoutSeg button { flex: 1; justify-content: center; } }
