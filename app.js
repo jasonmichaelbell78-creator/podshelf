@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 28; // bumped on every release; must match version.json
+const APP_VERSION = 29; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
