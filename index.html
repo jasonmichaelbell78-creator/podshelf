@@ -11,7 +11,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="styles.css?v=16">
+<link rel="stylesheet" href="styles.css?v=18">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -35,6 +35,7 @@
         </div>
         <div class="player-actions">
           <button id="speedBtn" class="btn" type="button" aria-label="Playback speed">1×</button>
+          <button id="nowFav" class="btn" type="button">☆ Favorite</button>
           <button id="nowSave" class="btn" type="button">Save</button>
           <button id="nowWatched" class="btn" type="button">Mark watched</button>
           <a id="nowYT" class="btn" target="_blank" rel="noopener">YouTube ↗</a>
@@ -56,7 +57,7 @@
 
     <div class="toolbar" id="toolbar">
       <div class="seg" id="kindSeg" role="group" aria-label="Show type">
-        <button type="button" data-kind="all">All</button><button type="button" data-kind="podcast">Podcasts</button><button type="button" data-kind="youtube">YouTube</button><button type="button" data-kind="shorts">Shorts</button>
+        <button type="button" data-kind="all">All</button><button type="button" data-kind="podcast">Podcasts</button><button type="button" data-kind="youtube">YouTube</button><button type="button" data-kind="shorts">Shorts</button><button type="button" data-kind="favorites" aria-label="Favorites">★</button>
       </div>
       <input id="q" type="search" placeholder="Search episodes or shows" aria-label="Search">
       <div class="filters">
@@ -186,12 +187,13 @@
     <button id="shortClose" type="button" aria-label="Close Shorts">✕</button>
     <button id="shortUp" type="button" aria-label="Previous Short">▲</button>
     <button id="shortDown" type="button" aria-label="Next Short">▼</button>
+    <button id="shortFav" type="button" aria-label="Favorite">☆</button>
     <button id="shortSave" type="button">Save</button>
   </div>
 </div>
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="app.js?v=16"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>

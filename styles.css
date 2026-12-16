@@ -294,3 +294,15 @@ body.noscroll { overflow: hidden; }
 @media (max-width: 600px) { #kindSeg button { padding: 0 6px; font-size: 13px; } }
 .short-touch { position: absolute; inset: 0 0 64px 0; z-index: 2; cursor: pointer; }
 .short-controls, .short-info, #shortClose { z-index: 3; }
+
+/* Favorites */
+.card-actions button.star { flex: 0 0 40px; font-size: 17px; line-height: 1; }
+.card-actions button.star.on, #nowFav.on, .star-btn.on { color: #e0a100; border-color: #e0a100; background: transparent; }
+.star-btn { flex: none; background: none; border: 0; font-size: 20px; line-height: 1; color: var(--muted); cursor: pointer; padding: 0 2px; }
+#kindSeg button[data-kind="favorites"] { font-size: 16px; }
+.fav-shows { grid-column: 1 / -1; }
+.fav-shows h3, .fav-head { grid-column: 1 / -1; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 4px 0 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px 0 6px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); cursor: pointer; font-size: 13.5px; }
+.chip img { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; }
+@media (max-width: 600px) { .show-row .star-btn { margin-left: 50px; } .show-row .seg.mini { margin-left: 6px; } }

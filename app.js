@@ -26,7 +26,7 @@ if ((settings.v || 1) < 2) { if (settings.perChannel === 15) settings.perChannel
 if (!settings.clientId) settings.clientId = DEFAULT_CLIENT_ID;
 let lib = Object.assign({ channels: {}, episodes: {}, lastSync: 0, quotaDay: '', quotaUsed: 0 }, store.get('lib', {}));
 // watched/saved hold "turned on" times; unwatched/unsaved hold "turned off" times, so devices can merge correctly.
-let st = Object.assign({ watched: {}, saved: {}, unwatched: {}, unsaved: {}, progress: {}, hiddenRec: {}, showPrefs: {}, savedMeta: {}, feeds: {}, follows: {} }, store.get('state', {}));
+let st = Object.assign({ watched: {}, saved: {}, unwatched: {}, unsaved: {}, progress: {}, hiddenRec: {}, showPrefs: {}, savedMeta: {}, feeds: {}, follows: {}, fav: {}, unfav: {}, favMeta: {}, favShows: {} }, store.get('state', {}));
 let recs = store.get('recs', { items: [], at: 0 });
 let auth = store.get('auth', { token: null, exp: 0 });
 const ui = Object.assign({ q: '', kind: 'all', show: 'all', channel: '', len: 'noshorts', posted: 'all', sort: 'new' }, store.get('ui', {}));
@@ -149,16 +149,23 @@ async function driveFetch(url, opts = {}) {
   return r;
 }
 
+// Enough about an episode to show and play it on another device, even if that device doesn't follow the show.
+function metaOf(e) {
+  const m = { id: e.id, ch: e.ch, chTitle: e.chTitle || (lib.channels[e.ch] && lib.channels[e.ch].title) || '', title: e.title, at: e.at, dur: e.dur, live: e.live || '' };
+  if (e.src === 'rss') Object.assign(m, { src: 'rss', media: e.media, kind: e.kind, img: e.img || '', link: e.link || '' });
+  return m;
+}
 function cloudPayload() {
-  const savedMeta = {};
-  for (const id in st.saved) { const e = lib.episodes[id] || st.savedMeta[id]; if (e) savedMeta[id] = { id: e.id, ch: e.ch, chTitle: e.chTitle || (lib.channels[e.ch] && lib.channels[e.ch].title) || '', title: e.title, at: e.at, dur: e.dur, live: e.live || '' }; }
-  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, feeds: st.feeds, follows: st.follows, savedMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0 };
+  const savedMeta = {}, favMeta = {};
+  for (const id in st.saved) { const e = lib.episodes[id] || st.savedMeta[id]; if (e) savedMeta[id] = metaOf(e); }
+  for (const id in st.fav) { const e = lib.episodes[id] || st.favMeta[id]; if (e) favMeta[id] = metaOf(e); }
+  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, fav: st.fav, unfav: st.unfav, favShows: st.favShows, favMeta, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, feeds: st.feeds, follows: st.follows, savedMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0 };
 }
 
 // Merge another device's state into ours: for each item, the most recent change wins.
 function mergeState(c) {
   if (!c || typeof c !== 'object') return;
-  const pairs = [['watched', 'unwatched'], ['saved', 'unsaved']];
+  const pairs = [['watched', 'unwatched'], ['saved', 'unsaved'], ['fav', 'unfav']];
   for (const [on, off] of pairs) {
     const ids = new Set([...Object.keys(st[on]), ...Object.keys(st[off]), ...Object.keys(c[on] || {}), ...Object.keys(c[off] || {})]);
     for (const id of ids) {
@@ -179,6 +186,9 @@ function mergeState(c) {
     if (st.saved[id] && !lib.episodes[id]) lib.episodes[id] = { ...m };
   }
   for (const id of Object.keys(st.savedMeta)) if (!st.saved[id]) delete st.savedMeta[id];
+  for (const [id, m] of Object.entries(c.favMeta || {})) { st.favMeta[id] = m; if (st.fav[id] && !lib.episodes[id]) lib.episodes[id] = { ...m }; }
+  for (const id of Object.keys(st.favMeta)) if (!st.fav[id]) delete st.favMeta[id];
+  for (const [id, f] of Object.entries(c.favShows || {})) if (!st.favShows[id] || later(f.at, st.favShows[id].at)) st.favShows[id] = f;
   if (later(c.interestsAt, settings.interestsAt)) { settings.interests = c.interests || ''; settings.interestsAt = c.interestsAt; store.set('settings', settings); }
   // keep tombstones from growing forever
   const cutoff = Date.now() - 180 * 864e5;
@@ -416,12 +426,12 @@ function unfollowPlaylist(pl) {
 function prune() {
   for (const [id, e] of Object.entries(lib.episodes)) {
     const ch = lib.channels[e.ch];
-    if ((!ch || ch.subscribed === false) && !st.saved[id]) delete lib.episodes[id];
+    if ((!ch || ch.subscribed === false) && !st.saved[id] && !st.fav[id]) delete lib.episodes[id];
   }
   const all = Object.values(lib.episodes);
   if (all.length > MAX_EPISODES) {
     all.sort((a, b) => b.at - a.at);
-    for (const e of all.slice(MAX_EPISODES)) if (!st.saved[e.id] && !st.progress[e.id]) delete lib.episodes[e.id];
+    for (const e of all.slice(MAX_EPISODES)) if (!st.saved[e.id] && !st.fav[e.id] && !st.progress[e.id]) delete lib.episodes[e.id];
   }
   for (const id of Object.keys(st.progress)) if (!lib.episodes[id] && !st.saved[id]) delete st.progress[id];
   saveState();
@@ -461,13 +471,15 @@ function filtered() {
   const arr = Object.values(lib.episodes).filter(e => {
     const ch = lib.channels[e.ch];
     const chOn = ch && ch.included !== false && ch.subscribed !== false;
-    if (!chOn && !(ui.show === 'saved' && st.saved[e.id])) return false;
+    const favTab = ui.kind === 'favorites';
+    if (favTab && !st.fav[e.id]) return false;
+    if (!chOn && !favTab && !(ui.show === 'saved' && st.saved[e.id])) return false;
     if (e.live === 'upcoming' || e.dup) return false;
     if (ui.channel && e.ch !== ui.channel) return false;
     const isShort = e.src !== 'rss' && e.dur != null && e.dur > 0 && e.dur <= 180 && e.live !== 'live';
     if (ui.kind === 'shorts') { if (!isShort || !chOn) return false; }
-    else if (ui.kind !== 'all' && chOn && showType(e.ch) !== ui.kind) return false;
-    if (ui.kind !== 'shorts' && minLen && e.live !== 'live' && e.dur != null && e.dur < minLen) return false;
+    else if (!favTab && ui.kind !== 'all' && chOn && showType(e.ch) !== ui.kind) return false;
+    if (ui.kind !== 'shorts' && !favTab && minLen && e.live !== 'live' && e.dur != null && e.dur < minLen) return false;
     if (now - e.at > maxAge) return false;
     const w = !!st.watched[e.id];
     if (ui.show === 'unwatched' && w) return false;
@@ -514,6 +526,7 @@ function showShort() {
   $('#shortTitle').textContent = e.title;
   $('#shortChannel').textContent = (ch ? ch.title : '') + ' · ' + ago(e.at) + `  (${shortsI + 1} of ${shortsQ.length})`;
   $('#shortSave').textContent = st.saved[e.id] ? 'Saved' : 'Save';
+  $('#shortFav').textContent = st.fav[e.id] ? '★' : '☆';
   shortsStart = Date.now();
   if (shortsPlayer && shortsPlayer.loadVideoById) shortsPlayer.loadVideoById(e.id);
   else shortsPlayer = new YT.Player('shortsPlayer', {
@@ -544,6 +557,7 @@ function bindShorts() {
   $('#shortClose').addEventListener('click', closeShorts);
   $('#shortUp').addEventListener('click', () => nextShort(-1));
   $('#shortDown').addEventListener('click', () => nextShort(1));
+  $('#shortFav').addEventListener('click', () => { const e = shortsQ[shortsI]; if (!e) return; toggleFav(e.id); $('#shortFav').textContent = st.fav[e.id] ? '★' : '☆'; });
   $('#shortSave').addEventListener('click', () => { const e = shortsQ[shortsI]; if (!e) return; toggleSaved(e.id); $('#shortSave').textContent = st.saved[e.id] ? 'Saved' : 'Save'; });
   // The video itself swallows touches, so a clear layer on top handles swipes (next/previous) and taps (pause/play).
   const pad = $('#shortTouch');
@@ -582,6 +596,7 @@ function cardHtml(e) {
       <button class="card-title" data-act="play">${esc(e.title)}</button>
       <div class="card-sub"><span>${esc(ch.title)}</span><span>·</span><span>${esc(ago(e.at))}</span>${inProgress(e.id) && p.d ? `<span>· ${fmtDur(Math.max(0, p.d - p.t))} left</span>` : ''}</div>
       <div class="card-actions">
+        <button data-act="fav" class="star${st.fav[e.id] ? ' on' : ''}" aria-pressed="${!!st.fav[e.id]}" aria-label="Favorite" title="Favorite">${st.fav[e.id] ? '★' : '☆'}</button>
         <button data-act="save" class="${s ? 'on' : ''}" aria-pressed="${s}">${s ? 'Saved' : 'Save'}</button>
         <button data-act="watched" class="${w ? 'on' : ''}" aria-pressed="${w}">${w ? 'Watched' : 'Mark watched'}</button>
       </div>
@@ -592,7 +607,7 @@ function cardHtml(e) {
 function render() {
   buildTypeGuess();
   document.querySelectorAll('#kindSeg button').forEach(b => b.classList.toggle('on', b.dataset.kind === ui.kind));
-  $('#fLen').closest('label').hidden = ui.kind === 'shorts'; // the Length filter doesn't apply to Shorts
+  $('#fLen').closest('label').hidden = ui.kind === 'shorts' || ui.kind === 'favorites'; // the Length filter doesn't apply to Shorts
   const hasLib = Object.keys(lib.episodes).length > 0;
   $('#setupCard').hidden = !!settings.clientId || DEMO;
   const items = filtered();
@@ -604,7 +619,7 @@ function render() {
       ? `<div class="empty"><b>No episodes yet</b>Tap Sync to pull in your subscriptions.</div>` : '';
     return;
   }
-  if (!items.length) {
+  if (!items.length && ui.kind !== 'favorites') {
     list.innerHTML = `<div class="empty"><b>Nothing matches</b>Try a different filter or search.</div>`;
     return;
   }
@@ -627,6 +642,13 @@ function render() {
   }
   if (items.length > shown) html += `<button class="btn more" data-act="more">Show more (${items.length - shown} left)</button>`;
   list.classList.toggle('shorts-grid', ui.kind === 'shorts');
+  if (ui.kind === 'favorites') {
+    const favShows = Object.keys(st.favShows).filter(id => isFavShow(id) && lib.channels[id] && lib.channels[id].subscribed !== false)
+      .map(id => lib.channels[id]).sort((a, b) => a.title.localeCompare(b.title));
+    const chips = favShows.length ? `<div class="fav-shows"><h3>Favorite shows</h3><div class="chips">${favShows.map(c => `<button type="button" class="chip" data-gochannel="${esc(c.id)}">${c.thumb ? `<img src="${esc(c.thumb)}" alt="">` : ''}${esc(c.title)}</button>`).join('')}</div></div>` : '';
+    const head = `${chips}<h3 class="fav-head">Favorite episodes</h3>`;
+    html = head + (items.length ? html : `<div class="empty"><b>No favorite episodes yet</b>Tap ☆ on any episode, video or Short to add it here.${favShows.length ? '' : ' Star whole shows in Shows.'}</div>`);
+  }
   lastItems = items;
   list.innerHTML = html;
 }
@@ -641,6 +663,22 @@ function fillChannelFilter() {
 }
 
 /* ---------- Watched / saved ---------- */
+function toggleFav(id) {
+  const now = Date.now();
+  if (st.fav[id]) { delete st.fav[id]; delete st.favMeta[id]; st.unfav[id] = now; }
+  else {
+    const e = episodeById(id);
+    if (e && !lib.episodes[id]) { lib.episodes[id] = { ...e }; saveLib(); }
+    st.fav[id] = now; delete st.unfav[id];
+    if (e) st.favMeta[id] = metaOf(e);
+  }
+  saveState();
+}
+function toggleFavShow(chId) {
+  const on = !(st.favShows[chId] && st.favShows[chId].on);
+  st.favShows[chId] = { on, at: Date.now() }; saveState();
+}
+const isFavShow = id => !!(st.favShows[id] && st.favShows[id].on);
 function toggleSaved(id) {
   const now = Date.now();
   if (st.saved[id]) { delete st.saved[id]; delete st.savedMeta[id]; st.unsaved[id] = now; }
@@ -672,6 +710,8 @@ function episodeById(id) { return lib.episodes[id] || extraMeta[id]; }
 function updatePlayerButtons() {
   if (!current) return;
   $('#nowSave').textContent = st.saved[current.id] ? 'Saved' : 'Save';
+  $('#nowFav').textContent = st.fav[current.id] ? '★ Favorite' : '☆ Favorite';
+  $('#nowFav').classList.toggle('on', !!st.fav[current.id]);
   $('#nowWatched').textContent = st.watched[current.id] ? 'Watched' : 'Mark watched';
   $('#speedBtn').textContent = rate + '×';
 }
@@ -1056,6 +1096,7 @@ function renderShows() {
       <input type="checkbox" data-ch="${esc(c.id)}" ${c.included !== false ? 'checked' : ''}>
       ${c.thumb ? `<img src="${esc(c.thumb)}" alt="" loading="lazy">` : '<img alt="">'}
       <span class="show-name">${esc(c.title)}${c.kind === 'rss' ? ' <em class="tag">Feed</em>' : c.kind === 'yt' ? ` <em class="tag">Playlist</em><br><small>${esc(c.owner || '')}</small>` : ''}${c.error ? `<br><small class="err">${esc(c.error)}</small>` : ''}</span>
+      <button type="button" class="star-btn${isFavShow(c.id) ? ' on' : ''}" data-favshow="${esc(c.id)}" aria-label="Favorite show" title="Favorite show">${isFavShow(c.id) ? '★' : '☆'}</button>
       <span class="seg mini" role="group" aria-label="Show type"><button type="button" data-type="podcast" data-ch="${esc(c.id)}" class="${showType(c.id) === 'podcast' ? 'on' : ''}">Podcast</button><button type="button" data-type="youtube" data-ch="${esc(c.id)}" class="${showType(c.id) === 'youtube' ? 'on' : ''}">YouTube</button></span>
       <small>${counts[c.id] || 0}</small>${c.kind === 'rss' ? `<button type="button" class="x" data-remove="${esc(c.url)}" aria-label="Remove ${esc(c.title)}">×</button>` : c.kind === 'yt' ? `<button type="button" class="x" data-unfollow="${esc(c.playlistId)}" aria-label="Remove ${esc(c.title)}">×</button>` : ''}</label>`).join('')
     : `<p class="muted" style="padding:12px">${Object.keys(lib.channels).length ? 'No shows match.' : 'Sync to load your YouTube subscriptions, or add a podcast above.'}</p>`;
@@ -1135,11 +1176,14 @@ function bind() {
   let qt; $('#q').addEventListener('input', ev => { clearTimeout(qt); qt = setTimeout(() => { ui.q = ev.target.value; shown = PAGE; render(); }, 150); });
 
   $('#list').addEventListener('click', ev => {
+    const gc = ev.target.closest('[data-gochannel]');
+    if (gc) { ui.kind = 'all'; ui.channel = gc.dataset.gochannel; $('#fChannel').value = ''; fillChannelFilter(); $('#fChannel').value = ui.channel; shown = PAGE; saveUi(); render(); window.scrollTo({ top: 0 }); return; }
     const b = ev.target.closest('[data-act]'); if (!b) return;
     if (b.dataset.act === 'more') { shown += PAGE; render(); return; }
     const id = b.closest('[data-id]').dataset.id;
     if (b.dataset.act === 'play') play(id);
     if (b.dataset.act === 'short') openShorts(id);
+    if (b.dataset.act === 'fav') { toggleFav(id); render(); updatePlayerButtons(); }
     if (b.dataset.act === 'save') { toggleSaved(id); render(); updatePlayerButtons(); }
     if (b.dataset.act === 'watched') { setWatched(id, !st.watched[id]); render(); updatePlayerButtons(); }
   });
@@ -1155,6 +1199,7 @@ function bind() {
   $('#nowSave').addEventListener('click', () => { if (!current) return; if (!lib.episodes[current.id] && !st.saved[current.id]) lib.episodes[current.id] = { ...current, dur: current.dur || null }; toggleSaved(current.id); saveLib(); updatePlayerButtons(); render(); });
   $('#nowWatched').addEventListener('click', () => { if (!current) return; setWatched(current.id, !st.watched[current.id]); updatePlayerButtons(); render(); });
   $('#closePlayer').addEventListener('click', closePlayer);
+  $('#nowFav').addEventListener('click', () => { if (!current) return; toggleFav(current.id); updatePlayerButtons(); render(); });
   $('#speedBtn').addEventListener('click', cycleSpeed);
   bindMedia();
   bindShorts();
@@ -1263,6 +1308,8 @@ function bind() {
     ev.target.value = '';
   });
   $('#showsList').addEventListener('click', ev => {
+    const fs = ev.target.closest('[data-favshow]');
+    if (fs) { ev.preventDefault(); toggleFavShow(fs.dataset.favshow); showsChanged = true; renderShows(); return; }
     const tb = ev.target.closest('[data-type]');
     if (tb) { ev.preventDefault(); setShowType(tb.dataset.ch, tb.dataset.type); showsChanged = true; renderShows(); return; }
     const u = ev.target.closest('[data-unfollow]');
