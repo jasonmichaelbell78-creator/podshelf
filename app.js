@@ -1116,12 +1116,17 @@ const TOPICS = [
 const tagList = () => settings_tags;
 let settings_tags = [];
 function suggestTopics() {
-  const text = {};
-  for (const c of Object.values(lib.channels)) if (c.subscribed !== false && c.included !== false) text[c.id] = c.title + ' ';
-  for (const e of Object.values(lib.episodes)) if (text[e.ch] !== undefined && text[e.ch].length < 4000) text[e.ch] += e.title + ' ';
+  // Score each topic by how much of each show is about it, so a show that's all Grizzlies counts more
+  // than one passing mention in a general channel.
+  const titles = {};
+  for (const c of Object.values(lib.channels)) if (c.subscribed !== false && c.included !== false) titles[c.id] = [c.title];
+  for (const e of Object.values(lib.episodes)) if (titles[e.ch] && titles[e.ch].length < 60) titles[e.ch].push(e.title);
   const have = new Set(settings_tags.map(t => t.toLowerCase()));
-  return TOPICS.map(([label, re]) => [label, Object.values(text).filter(t => re.test(t)).length])
-    .filter(([label, n]) => n >= 2 && !have.has(label.toLowerCase())).sort((a, b) => b[1] - a[1]).slice(0, 10).map(x => x[0]);
+  return TOPICS.map(([label, re]) => {
+    let score = 0, shows = 0;
+    for (const list of Object.values(titles)) { const hit = list.filter(t => re.test(t)).length; if (hit) { shows++; score += hit / list.length; } }
+    return [label, shows >= 2 ? score : 0];
+  }).filter(([label, sc]) => sc > 0.3 && !have.has(label.toLowerCase())).sort((a, b) => b[1] - a[1]).slice(0, 12).map(x => x[0]);
 }
 function renderTags() {
   settings_tags = $('#sInterests').value.split(',').map(x => x.trim()).filter(Boolean);
