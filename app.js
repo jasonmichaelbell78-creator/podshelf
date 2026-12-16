@@ -951,7 +951,19 @@ function removeFeed(url) {
 
 // Hide a feed episode when the same episode is already on YouTube (the video version wins).
 const DUP_STOP = new Set('the and with for from episode podcast show full live you your this that are was ft feat vs'.split(' '));
-function titleWords(t) { return new Set((t || '').toLowerCase().replace(/&amp;/g, '&').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(w => w.length > 2 && !DUP_STOP.has(w))); }
+function titleWords(t) {
+  // Drop episode codes like "AaS! 277:" or "Ep 12 -" and bare numbers, which never appear the same way on both sides.
+  const clean = (t || '').toLowerCase().replace(/&amp;/g, '&').replace(/^\s*[a-z!#.]{0,8}\s*\d+\s*[:|\-–]\s*/, '').replace(/[^a-z0-9 ]+/g, ' ');
+  return new Set(clean.split(/\s+/).filter(w => w.length > 2 && !DUP_STOP.has(w) && !/^\d+$/.test(w)));
+}
+// Stricter test for matching across months: every word of the shorter title is in the longer one,
+// or (for longer titles) at least 4 shared words making up 80% of the shorter.
+function closeTitle(a, b) {
+  const A = titleWords(a), B = titleWords(b); if (!A.size || !B.size) return false;
+  let n = 0; for (const w of A) if (B.has(w)) n++;
+  const m = Math.min(A.size, B.size);
+  return (n >= 3 && n === m) || (n >= 4 && n / m >= 0.8);
+}
 function sameEpisode(a, b) {
   const A = titleWords(a), B = titleWords(b); if (!A.size || !B.size) return false;
   let n = 0; for (const w of A) if (B.has(w)) n++;
@@ -985,6 +997,23 @@ function markDupes() {
     const m = inWindow(e.at, 1.5 * 864e5, y => y.ch === linked[e.ch].y && !used.has(y.id) && y.dur && Math.abs(y.dur - e.dur) <= Math.max(120, e.dur * 0.08));
     if (m) { e.dup = m.id; used.add(m.id); }
   }
+  // Pass 3: some channels re-post podcast episodes to YouTube months later, renamed a little. Match those when the
+  // titles are nearly the same and the lengths agree closely.
+  const tight = (a, b) => a && b && Math.abs(a - b) <= Math.max(120, Math.max(a, b) * 0.12);
+  for (const e of feedEps) {
+    if (e.dup) continue;
+    const m = inWindow(e.at + 100 * 864e5, 110 * 864e5, y => !used.has(y.id) && y.at >= e.at - 14 * 864e5 && tight(e.dur, y.dur) && closeTitle(e.title, y.title));
+    if (m) { e.dup = m.id; used.add(m.id); }
+  }
+  // Watching either copy counts for both.
+  let changed = false;
+  for (const e of feedEps) {
+    if (!e.dup) continue;
+    const a = st.watched[e.id], b = st.watched[e.dup];
+    if (a && !b) { st.watched[e.dup] = a; delete st.unwatched[e.dup]; changed = true; }
+    else if (b && !a) { st.watched[e.id] = b; delete st.unwatched[e.id]; changed = true; }
+  }
+  if (changed) store.set('state', st);
   lib.feedLinks = Object.fromEntries(Object.entries(linked).map(([f, v]) => [f, v.y]));
 }
 
