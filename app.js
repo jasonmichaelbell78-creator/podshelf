@@ -375,6 +375,13 @@ async function resolveYouTubeLink(link) {
   } while (pt && n < 6);
   return { channel: ch.snippet.title, subscribed: !!(lib.channels[chId] && lib.channels[chId].subscribed !== false), playlists };
 }
+// YouTube name search: channels and playlists (costs 100 of the 10,000 daily API units).
+async function searchYouTube(q) {
+  const j = await api('search', { part: 'snippet', q, type: 'channel,playlist', maxResults: 10 }, 100);
+  return (j.items || []).map(it => it.id.kind === 'youtube#channel'
+    ? { type: 'channel', id: it.id.channelId, title: decodeHtml(it.snippet.title), thumb: thumbOf(it.snippet) }
+    : { type: 'playlist', id: it.id.playlistId, title: decodeHtml(it.snippet.title), owner: decodeHtml(it.snippet.channelTitle), thumb: thumbOf(it.snippet) });
+}
 function thumbOf(sn) { const t = sn.thumbnails || {}; return (t.default || t.medium || {}).url || ''; }
 // Verify, then follow: the playlist must exist and have videos.
 async function followPlaylist(p) {
@@ -1042,28 +1049,44 @@ function bind() {
         if (!f) throw new Error('Could not find a feed for that Apple Podcasts link.');
         return addOne(f);
       }
-      if (/(^|\/\/|\.)(youtube\.com|youtu\.be)\//i.test(v)) {
-        const r = await resolveYouTubeLink(v);
-        addResults.innerHTML = (r.channel ? `<p class="muted">${esc(r.channel)}: follow the whole channel, or just the shows you want.${r.subscribed ? ' You are subscribed to this channel on YouTube; unsubscribe there if you only want certain shows.' : ''}</p>` : '') +
-          r.playlists.map(pl => `<div class="add-row">
-            ${pl.thumb ? `<img src="${esc(pl.thumb)}" alt="">` : '<img alt="">'}
-            <span><b>${esc(pl.title)}</b><br><small>${esc(pl.owner || '')}${pl.count != null ? ` · ${pl.count} videos` : ''}</small></span>
-            ${st.follows[pl.id] && st.follows[pl.id].on ? '<em class="tag">Added</em>' : `<button type="button" class="btn small" data-follow='${esc(JSON.stringify(pl))}'>Add</button>`}
-          </div>`).join('');
-        return;
-      }
+      if (/(^|\/\/|\.)(youtube\.com|youtu\.be)\//i.test(v)) return showChannelPlaylists(v);
       if (/^https?:\/\//i.test(v)) return addOne({ url: v });
-      const res = await searchPodcasts(v);
-      addResults.innerHTML = res.length ? res.map(r => `<div class="add-row">
+      // Name search: podcasts (Apple's free public directory) and YouTube, side by side
+      const [pods, yt] = await Promise.all([
+        searchPodcasts(v).catch(() => []),
+        searchYouTube(v).catch(e => ({ error: e.message || String(e) }))
+      ]);
+      const podHtml = pods.length ? pods.map(r => `<div class="add-row">
           ${r.img ? `<img src="${esc(r.img)}" alt="">` : '<img alt="">'}
           <span><b>${esc(r.title)}</b><br><small>${esc(r.author || '')}</small></span>
           ${st.feeds[r.url] && st.feeds[r.url].on ? '<em class="tag">Added</em>' : `<button type="button" class="btn small" data-add="${esc(r.url)}" data-title="${esc(r.title)}">Add</button>`}
-        </div>`).join('') : '<p class="muted">No podcasts found. Try a different name, or paste the feed link.</p>';
+        </div>`).join('') : '<p class="muted">No podcasts found.</p>';
+      const ytHtml = yt.error ? `<p class="muted">YouTube search: ${esc(yt.error)}</p>` : yt.length ? yt.map(r => r.type === 'channel'
+        ? `<div class="add-row">${r.thumb ? `<img src="${esc(r.thumb)}" alt="" class="round">` : '<img alt="">'}
+            <span><b>${esc(r.title)}</b><br><small>YouTube channel${lib.channels[r.id] && lib.channels[r.id].subscribed !== false ? ' · subscribed' : ''}</small></span>
+            <button type="button" class="btn small" data-chan="${esc(r.id)}">Shows</button></div>`
+        : `<div class="add-row">${r.thumb ? `<img src="${esc(r.thumb)}" alt="">` : '<img alt="">'}
+            <span><b>${esc(r.title)}</b><br><small>YouTube playlist · ${esc(r.owner)}</small></span>
+            ${st.follows[r.id] && st.follows[r.id].on ? '<em class="tag">Added</em>' : `<button type="button" class="btn small" data-follow='${esc(JSON.stringify(r))}'>Add</button>`}</div>`).join('')
+        : '<p class="muted">Nothing found on YouTube.</p>';
+      addResults.innerHTML = `<h4>Podcasts</h4>${podHtml}<h4>YouTube</h4>${ytHtml}`;
     } catch (e) { addResults.innerHTML = `<p class="muted">${esc(e.message || e)}</p>`; }
+  };
+  const showChannelPlaylists = async link => {
+    addResults.innerHTML = '<p class="muted">Loading that channel\'s shows…</p>';
+    const r = await resolveYouTubeLink(link);
+    addResults.innerHTML = (r.channel ? `<p class="muted">${esc(r.channel)}: follow the whole channel, or just the shows you want.${r.subscribed ? ' You are subscribed to this channel on YouTube; unsubscribe there if you only want certain shows.' : ''}</p>` : '') +
+      r.playlists.map(pl => `<div class="add-row">
+        ${pl.thumb ? `<img src="${esc(pl.thumb)}" alt="">` : '<img alt="">'}
+        <span><b>${esc(pl.title)}</b><br><small>${esc(pl.owner || '')}${pl.count != null ? ` · ${pl.count} videos` : ''}</small></span>
+        ${st.follows[pl.id] && st.follows[pl.id].on ? '<em class="tag">Added</em>' : `<button type="button" class="btn small" data-follow='${esc(JSON.stringify(pl))}'>Add</button>`}
+      </div>`).join('');
   };
   $('#addFind').addEventListener('click', doFind);
   $('#addQ').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); doFind(); } });
   addResults.addEventListener('click', async ev => {
+    const cb = ev.target.closest('[data-chan]');
+    if (cb) { try { await showChannelPlaylists('https://www.youtube.com/channel/' + cb.dataset.chan); } catch (e) { addResults.innerHTML = `<p class="muted">${esc(e.message || e)}</p>`; } return; }
     const fb = ev.target.closest('[data-follow]');
     if (fb) {
       fb.disabled = true; fb.textContent = 'Checking…';

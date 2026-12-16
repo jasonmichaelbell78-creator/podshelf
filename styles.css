@@ -247,3 +247,6 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 .err { color: var(--danger) !important; }
 .show-row .x { background: none; border: 0; font-size: 20px; line-height: 1; color: var(--muted); cursor: pointer; padding: 0 4px; }
 .show-row .x:hover { color: var(--danger); }
+
+.add-results h4 { margin: 6px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.add-row img.round { border-radius: 50%; }
