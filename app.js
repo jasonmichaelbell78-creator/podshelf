@@ -7,7 +7,7 @@ const SCOPE = YT_SCOPE + ' ' + DRIVE_SCOPE;
 const CLOUD_FILE = 'podshelf-state.json';
 const API = 'https://www.googleapis.com/youtube/v3/';
 const PAGE = 60;            // episodes rendered per "page"
-const MAX_EPISODES = 4000;  // library cap kept on this device
+const MAX_EPISODES = 6000;  // library cap kept on this device
 const RECS_TTL = 12 * 3600e3;
 const DEMO = new URLSearchParams(location.search).has('demo');
 
@@ -20,7 +20,9 @@ const store = {
 
 // Built-in Google OAuth Client ID (not a secret; it only works from this site's address). Settings can override it.
 const DEFAULT_CLIENT_ID = '296233777009-5fr0p8fmjurhm2jbbmcbu4fg37e8o0va.apps.googleusercontent.com';
-const settings = Object.assign({ clientId: '', perChannel: 15, interests: '' }, store.get('settings', {}));
+const settings = Object.assign({ clientId: '', perChannel: 50, interests: '' }, store.get('settings', {}));
+// v2: check 50 uploads per channel (same API cost as 15) so YouTube and feed episodes line up for longer
+if ((settings.v || 1) < 2) { if (settings.perChannel === 15) settings.perChannel = 50; settings.v = 2; store.set('settings', settings); }
 if (!settings.clientId) settings.clientId = DEFAULT_CLIENT_ID;
 let lib = Object.assign({ channels: {}, episodes: {}, lastSync: 0, quotaDay: '', quotaUsed: 0 }, store.get('lib', {}));
 // watched/saved hold "turned on" times; unwatched/unsaved hold "turned off" times, so devices can merge correctly.
@@ -277,7 +279,7 @@ async function sync() {
           const ex = lib.episodes[vid];
           lib.episodes[vid] = {
             id: vid, ch: cid, title: sn.title,
-            desc: (sn.description || '').slice(0, 200),
+            desc: (sn.description || '').slice(0, 120),
             at: Date.parse(it.contentDetails.videoPublishedAt || sn.publishedAt) || Date.now(),
             dur: ex ? ex.dur : null, live: ex ? ex.live : ''
           };
@@ -706,13 +708,31 @@ function sameEpisode(a, b) {
 }
 function markDupes() {
   const yt = Object.values(lib.episodes).filter(e => e.src !== 'rss').sort((a, b) => a.at - b.at);
+  const feedEps = Object.values(lib.episodes).filter(e => e.src === 'rss');
   const win = 3 * 864e5;
-  for (const e of Object.values(lib.episodes)) {
-    if (e.src !== 'rss') continue;
-    e.dup = '';
-    let lo = 0, hi = yt.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (yt[mid].at < e.at - win) lo = mid + 1; else hi = mid; }
-    for (let i = lo; i < yt.length && yt[i].at <= e.at + win; i++) if (sameEpisode(e.title, yt[i].title)) { e.dup = yt[i].id; break; }
+  const inWindow = (at, w, fn) => {
+    let lo = 0, hi = yt.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (yt[mid].at < at - w) lo = mid + 1; else hi = mid; }
+    for (let i = lo; i < yt.length && yt[i].at <= at + w; i++) if (fn(yt[i])) return yt[i];
+    return null;
+  };
+  // Pass 1: match by title. Also learn which YouTube channel goes with which feed.
+  const links = {};
+  for (const e of feedEps) {
+    const m = inWindow(e.at, win, y => sameEpisode(e.title, y.title));
+    e.dup = m ? m.id : '';
+    if (m) { const k = e.ch + '>' + m.ch; links[k] = (links[k] || 0) + 1; }
   }
+  const linked = {};
+  for (const [k, n] of Object.entries(links)) { const [f, y] = k.split('>'); if (!linked[f] || n > linked[f].n) linked[f] = { y, n }; }
+  // Pass 2: for a feed linked to a YouTube channel, a full-length upload within a day of similar length is the same episode,
+  // even when the two titles were written differently.
+  const used = new Set(feedEps.filter(e => e.dup).map(e => e.dup));
+  for (const e of feedEps) {
+    if (e.dup || !linked[e.ch] || !e.dur || e.dur < 600) continue;
+    const m = inWindow(e.at, 1.5 * 864e5, y => y.ch === linked[e.ch].y && !used.has(y.id) && y.dur && Math.abs(y.dur - e.dur) <= Math.max(120, e.dur * 0.08));
+    if (m) { e.dup = m.id; used.add(m.id); }
+  }
+  lib.feedLinks = Object.fromEntries(Object.entries(linked).map(([f, v]) => [f, v.y]));
 }
 
 // Find shows by name (Apple's podcast directory), or resolve an Apple Podcasts link to its feed.
