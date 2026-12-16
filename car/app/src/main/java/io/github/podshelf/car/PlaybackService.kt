@@ -87,8 +87,14 @@ class PlaybackService : MediaLibraryService() {
         lib.onChanged = { handler.post { refreshLists(); updateButtons() } }
         updateButtons()
         // refresh in the background if the saved copy is more than 20 minutes old
-        if (System.currentTimeMillis() - lib.lastRefresh > 20 * 60000) scope.launch { lib.refresh(); refreshLists() }
+        handler.post(autoTick)
     }
+
+    // sync on its own: right away, then every 15 minutes while the app is running
+    private val autoTick: Runnable = object : Runnable {
+        override fun run() { autoSync(); handler.postDelayed(this, 15 * 60000L) }
+    }
+    private fun autoSync() { scope.launch { lib.autoSync(); refreshLists() } }
 
     private var lastId: String? = null
     private fun epId(mediaId: String) = mediaId.substringAfter('|', mediaId)
@@ -187,9 +193,10 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?): ListenableFuture<LibraryResult<MediaItem>> =
-            Futures.immediateFuture(LibraryResult.ofItem(folder(ROOT, "Podshelf"), params))
+            Futures.immediateFuture(LibraryResult.ofItem(folder(ROOT, "Podshelf"), params)).also { autoSync() } // car connected or app opened
 
         override fun onGetChildren(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            if (parentId == TAB_UP_NEXT || parentId == TAB_FAV || parentId == TAB_PROGRESS) autoSync() // at most once a minute
             val items: List<MediaItem> = when {
                 parentId == ROOT -> listOf(folder(TAB_UP_NEXT, "Up Next"), folder(TAB_PROGRESS, "In Progress"), folder(TAB_FAV, "Favorites"), folder(TAB_SHOWS, "Shows", STYLE_GRID))
                 parentId == TAB_SHOWS -> lib.showList().map { showItem(it) }
@@ -245,6 +252,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession = session
 
     override fun onDestroy() {
+        handler.removeCallbacks(autoTick)
         saveSpot()
         handler.removeCallbacksAndMessages(null)
         session.release(); player.release()

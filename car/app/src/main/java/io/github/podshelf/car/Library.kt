@@ -172,11 +172,25 @@ class Library private constructor(private val ctx: Context) {
                 Drive.read(tok)?.let { state = it } ?: run { status = "Open Podshelf on the web once so it can create your sync file." }
             } catch (e: Exception) { status = "Drive: ${e.message}" }
         }
-        if (feeds) fetchFeeds()
-        lastRefresh = System.currentTimeMillis()
+        lastStateRead = System.currentTimeMillis()
+        // also fetch feeds when the shared state names a feed the car doesn't have yet
+        val have = shows.map { it.url }.toSet()
+        val wanted = (state.optJSONObject("feeds")?.keys()?.asSequence()?.toList() ?: emptyList()) + twins().keys
+        if (feeds || wanted.any { it !in have }) { fetchFeeds(); lastRefresh = System.currentTimeMillis() }
         if (tok != null && !status.startsWith("Drive") && !status.startsWith("Open Podshelf")) status = "Synced"
         saveCache(); onChanged?.invoke()
         true
+    }
+
+    @Volatile var lastStateRead = 0L; private set
+    private val syncing = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** Sync on its own: favorites and played status at most once a minute, new episodes every 15 minutes. */
+    suspend fun autoSync(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        val needFeeds = force || now - lastRefresh > 15 * 60000
+        if (!needFeeds && now - lastStateRead < 60000) return
+        if (!syncing.compareAndSet(false, true)) return
+        try { refresh(feeds = needFeeds) } catch (_: Exception) {} finally { syncing.set(false) }
     }
 
     /** Push car changes only (quick, for pause / stop). */

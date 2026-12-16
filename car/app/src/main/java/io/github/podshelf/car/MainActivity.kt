@@ -46,8 +46,11 @@ class MainActivity : ComponentActivity() {
         setContentView(ScrollView(this).apply { setBackgroundColor(dark); addView(col) })
         if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
         lib.onChanged = { runOnUiThread { show() } }
-        show(); refresh()
+        show()
     }
+
+    // sync each time you open the app
+    override fun onResume() { super.onResume(); refresh() }
 
     private fun refresh(interactive: Boolean = false) {
         status.text = "Syncing…"
