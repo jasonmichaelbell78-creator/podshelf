@@ -40,8 +40,47 @@ class Library private constructor(private val ctx: Context) {
         return maxOf(w, pw) > u
     }
     fun isFav(id: String): Boolean {
+        if (rawFav(id)) return true
+        val yt = ytAlias()[id] ?: return false
+        return rawFav(yt)
+    }
+    private fun rawFav(id: String): Boolean {
         pending.data.optJSONObject("fav")?.optJSONObject(id)?.let { return it.getBoolean("on") }
         return obj("fav").has(id)
+    }
+
+    /** Starred YouTube videos -> the same episode in that show's podcast feed (audio episode id -> YouTube id). */
+    @Volatile private var aliasCache: Pair<Any, Map<String, String>>? = null
+    private fun ytAlias(): Map<String, String> {
+        val key = Pair(state, shows)
+        aliasCache?.let { if (it.first == key) return it.second }
+        val out = HashMap<String, String>()
+        val meta = obj("favMeta"); val twins = twins()
+        for (id in obj("fav").keys()) {
+            val m = meta.optJSONObject(id) ?: continue
+            if (m.optString("src") == "rss") continue
+            val ch = m.optString("ch"); if (ch.isEmpty()) continue
+            val urls = twins.filter { it.value.substringBefore("~") == ch }.keys
+            if (urls.isEmpty()) continue
+            val eps = shows.filter { it.url in urls }.flatMap { it.episodes }
+            match(m.optString("title"), m.optLong("at"), m.optInt("dur"), eps)?.let { out[it.id] = id }
+        }
+        aliasCache = key to out
+        return out
+    }
+    private fun words(t: String) = t.lowercase().replace(Regex("[^a-z0-9 ]"), " ").split(" ").filter { it.length > 2 }.toSet()
+    private fun match(title: String, at: Long, dur: Int, eps: List<Episode>): Episode? {
+        val w = words(title)
+        val scored = eps.mapNotNull { e ->
+            val days = Math.abs(e.at - at) / 86400000.0
+            if (days > 30) return@mapNotNull null
+            val ew = words(e.title)
+            val sim = if (w.isEmpty() || ew.isEmpty()) 0.0 else w.intersect(ew).size.toDouble() / minOf(w.size, ew.size)
+            val lenOk = dur > 0 && e.durSec > 0 && Math.abs(e.durSec - dur) <= maxOf(120.0, dur * 0.12)
+            val ok = sim >= 0.6 || (days < 1.5 && lenOk)
+            if (ok) Triple(e, sim + (if (lenOk) 0.3 else 0.0), days) else null
+        }
+        return scored.sortedWith(compareByDescending<Triple<Episode, Double, Double>> { it.second }.thenBy { it.third }).firstOrNull()?.first
     }
     fun progress(id: String): Pair<Long, Long>? { // seconds: position, duration
         val p = pending.data.optJSONObject("progress")?.optJSONObject(id) ?: obj("progress").optJSONObject(id) ?: return null
@@ -59,7 +98,7 @@ class Library private constructor(private val ctx: Context) {
     fun inProgress() = all().filter { e -> !isWatched(e.id) && (progress(e.id)?.first ?: 0) > 30 }
         .sortedByDescending { obj("progress").optJSONObject(it.id)?.optLong("at") ?: 0 }.take(50)
     fun favorites(): List<Episode> {
-        val starred = all().filter { isFav(it.id) }.toMutableList()
+        val starred = all().filter { isFav(it.id) }.toMutableList() // includes audio copies of starred YouTube videos
         // starred podcast episodes from shows you don't follow (saved with their details)
         val have = starred.map { it.id }.toSet()
         for (id in obj("fav").keys()) if (id !in have) favMetaEpisode(id)?.let { if (isFav(id)) starred.add(it) }
@@ -99,7 +138,10 @@ class Library private constructor(private val ctx: Context) {
         val v = JSONObject().put("on", on).put("at", System.currentTimeMillis())
         if (on) v.put("meta", JSONObject().put("id", e.id).put("ch", Ids.feedChannel(e.feedUrl)).put("chTitle", e.showTitle).put("title", e.title)
             .put("at", e.at).put("dur", e.durSec).put("src", "rss").put("media", e.media).put("kind", "audio").put("img", e.image))
-        pending.put("fav", e.id, v); onChanged?.invoke()
+        pending.put("fav", e.id, v)
+        // un-starring the audio copy of a starred YouTube video un-stars the video too
+        if (!on) ytAlias()[e.id]?.let { pending.put("fav", it, JSONObject().put("on", false).put("at", System.currentTimeMillis())) }
+        onChanged?.invoke()
     }
     fun markPlayed(id: String) { pending.put("watched", id, System.currentTimeMillis()); onChanged?.invoke() }
     fun saveProgress(id: String, posSec: Long, durSec: Long) {
