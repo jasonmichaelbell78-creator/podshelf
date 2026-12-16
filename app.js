@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 47; // bumped on every release; must match version.json
+const APP_VERSION = 48; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -644,6 +644,12 @@ async function findAudioTwins() {
     if (c.kind === 'rss') continue; const n = normName(c.title);
     for (const [key, url, title] of KNOWN_EXTRA) if (n === key && (!st.audioTwins[c.id + '~2'] || st.audioTwins[c.id + '~2'].url !== url))
       st.audioTwins[c.id + '~2'] = { url, title, on: true, at: now, known: true };
+  }
+  // A YouTube show you've unsubscribed from takes its audio version out of the car too.
+  for (const [id, t] of Object.entries(st.audioTwins)) {
+    const c = lib.channels[id.split('~')[0]];
+    if (t.on && c && c.subscribed === false) { t.on = false; t.unsub = true; t.at = now; }
+    else if (!t.on && t.unsub && c && c.subscribed !== false) { t.on = true; delete t.unsub; t.at = now; }
   }
   // Every YouTube show you follow (podcast-type first); any that also publish a podcast feed come into the car.
   const want = Object.values(lib.channels).filter(c => c.kind !== 'rss' && c.subscribed !== false && c.included !== false

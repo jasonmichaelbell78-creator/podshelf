@@ -87,8 +87,13 @@ class Library private constructor(private val ctx: Context) {
         return p.optDouble("t", 0.0).toLong() to p.optDouble("d", 0.0).toLong()
     }
     private fun showOn(url: String): Boolean {
-        val pref = obj("showPrefs").optJSONObject(Ids.feedChannel(url)) ?: return true
-        return pref.optBoolean("on", true)
+        val prefs = obj("showPrefs")
+        prefs.optJSONObject(Ids.feedChannel(url))?.let { if (!it.optBoolean("on", true)) return false }
+        // a feed you follow directly is governed by its own switch only
+        if (obj("feeds").optJSONObject(url)?.optBoolean("on") == true) return true
+        // the audio version of a YouTube show follows that show's switch in Podshelf
+        val yt = twins()[url] ?: return true
+        return prefs.optJSONObject(yt.substringBefore("~"))?.optBoolean("on", true) ?: true
     }
     private fun visibleShows() = shows.filter { showOn(it.url) }
     fun all(): List<Episode> = visibleShows().flatMap { it.episodes }
