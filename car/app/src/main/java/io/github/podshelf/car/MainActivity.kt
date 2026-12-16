@@ -69,6 +69,8 @@ class MainActivity : ComponentActivity() {
 
     private fun show() {
         status.text = lib.status + if (lib.lastRefresh > 0) " · " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(lib.lastRefresh)) else ""
-        counts.text = "${lib.showList().size} shows · ${lib.upNext().size} in Up Next · ${lib.inProgress().size} in progress · ${lib.favorites().size} favorites"
+        val (favN, favFound) = lib.favShowReport()
+        counts.text = "${lib.showList().size} shows · ${lib.upNext().size} in Up Next · ${lib.inProgress().size} in progress · ${lib.favorites().size} favorites" +
+            "\n\nFavorite shows in Podshelf: $favN. Found in the car (${favFound.size}): " + favFound.joinToString(", ").ifEmpty { "none" }
     }
 }

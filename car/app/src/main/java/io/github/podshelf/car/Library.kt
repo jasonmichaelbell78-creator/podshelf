@@ -108,13 +108,23 @@ class Library private constructor(private val ctx: Context) {
         val have = starred.map { it.id }.toSet()
         for (id in obj("fav").keys()) if (id !in have) favMetaEpisode(id)?.let { if (isFav(id)) starred.add(it) }
         // newest unplayed from favorite shows (podcast feeds, or the audio version of a favorite YouTube show)
-        val favShows = obj("favShows"); val twins = twins()
-        val favUrls = visibleShows().map { it.url }.filter { u ->
+        val favUrls = favShowUrls()
+        val fromShows = all().filter { it.feedUrl in favUrls && !isWatched(it.id) }.sortedByDescending { it.at }.take(60)
+        return (starred + fromShows).distinctBy { it.id }.sortedByDescending { it.at }.take(100)
+    }
+    /** For the phone screen: how many favorite shows Podshelf has, and which ones the car found. */
+    fun favShowReport(): Pair<Int, List<String>> {
+        val fs = obj("favShows"); var n = 0
+        for (k in fs.keys()) if (fs.optJSONObject(k)?.optBoolean("on") == true) n++
+        val urls = favShowUrls()
+        return n to visibleShows().filter { it.url in urls }.map { it.title }.sorted()
+    }
+    private fun favShowUrls(): Set<String> {
+        val favShows = obj("favShows")
+        return visibleShows().map { it.url }.filter { u ->
             favShows.optJSONObject(Ids.feedChannel(u))?.optBoolean("on") == true ||
                 (twinsAll()[u] ?: emptyList()).any { ch -> favShows.optJSONObject(ch.substringBefore("~"))?.optBoolean("on") == true }
         }.toSet()
-        val fromShows = all().filter { it.feedUrl in favUrls && !isWatched(it.id) }.sortedByDescending { it.at }.take(60)
-        return (starred + fromShows).distinctBy { it.id }.sortedByDescending { it.at }.take(100)
     }
     fun showList() = visibleShows().filter { it.episodes.isNotEmpty() }.sortedBy { it.title.lowercase() }
     fun show(url: String) = shows.firstOrNull { it.url == url }

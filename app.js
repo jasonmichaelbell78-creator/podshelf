@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 51; // bumped on every release; must match version.json
+const APP_VERSION = 52; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -1486,6 +1486,20 @@ function renderRecs(note) {
 function showSettingsTab(t) {
   document.querySelectorAll('#settingsTabs [data-stab]').forEach(b => b.classList.toggle('on', b.dataset.stab === t));
   document.querySelectorAll('#settingsDlg [data-spanel]').forEach(p => { p.hidden = p.dataset.spanel !== t; });
+  if (t === 'car') renderCarList();
+}
+// Settings > Car: every show you follow and whether it reaches the car.
+function renderCarList() {
+  const rows = Object.values(lib.channels).filter(c => c.subscribed !== false && c.included !== false).map(c => {
+    let feeds = [];
+    if (c.kind === 'rss') feeds = [c.title];
+    else for (const [id, t] of Object.entries(st.audioTwins || {})) if (id.split('~')[0] === c.id && t.on) feeds.push(t.feedTitle || t.title || 'podcast feed');
+    return { c, fav: isFavShow(c.id), feeds };
+  }).sort((a, b) => (b.fav - a.fav) || ((a.feeds.length > 0) - (b.feeds.length > 0)) || a.c.title.localeCompare(b.c.title));
+  const inCar = rows.filter(r => r.feeds.length).length;
+  $('#carList').innerHTML = `<p class="muted">${inCar} of ${rows.length} shows reach the car.</p>` + rows.map(r => `<div class="car-row${r.feeds.length ? '' : ' out'}">
+    <span class="car-name">${r.fav ? '★ ' : ''}${esc(r.c.title)}</span>
+    <span class="car-stat">${r.feeds.length ? (r.c.kind === 'rss' ? 'In the car: podcast feed' : 'In the car via ' + esc(r.feeds.join(' + '))) : 'Not in the car: no podcast version found'}</span></div>`).join('');
 }
 
 /* ---------- Appearance (per device; dark by default) ---------- */
@@ -1739,6 +1753,12 @@ function bind() {
   $('#webClose').addEventListener('click', () => closeWeb());
   $('#followYes').addEventListener('click', acceptFollow);
   $('#followNo').addEventListener('click', hideFollowPrompt);
+  $('#carRecheck').addEventListener('click', async () => {
+    const b = $('#carRecheck'); b.disabled = true; b.textContent = 'Checking… (a few minutes)';
+    lib.twinsAt = 0; lib.twinMiss = {};
+    try { await findAudioTwins(); await cloudSync(); } catch {}
+    b.disabled = false; b.textContent = 'Check again for podcast versions'; renderCarList();
+  });
   $('#settingsTabs').addEventListener('click', ev => { const b = ev.target.closest('[data-stab]'); if (b) showSettingsTab(b.dataset.stab); });
   $('#discDefaults').addEventListener('click', () => {
     for (const [k, v] of Object.entries(DISC_DEFAULTS)) { const el = $('#d_' + k); if (el) el.value = String(v); }

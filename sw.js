@@ -1,5 +1,5 @@
 // Keeps the app shell available offline. Google and YouTube requests always go to the network.
-const CACHE = 'podshelf-v51';
+const CACHE = 'podshelf-v52';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/logo.svg'];
 
 self.addEventListener('install', e => {
