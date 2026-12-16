@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 40; // bumped on every release; must match version.json
+const APP_VERSION = 41; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -1631,6 +1631,7 @@ ensureFeedChannels();
 ensureFollowChannels();
 applyTheme();
 bind();
+$('#clips929').href = browserUrl('https://www.audacy.com/stations/929espn');
 fillChannelFilter();
 render();
 renderRecs();

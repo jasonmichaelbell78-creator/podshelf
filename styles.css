@@ -374,3 +374,5 @@ body.noscroll { overflow: hidden; }
 .web-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); border-bottom: 1px solid var(--border); background: var(--surface); }
 .web-bar b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #webFrame { flex: 1; width: 100%; border: 0; background: #fff; }
+.btn.station { font-weight: 700; letter-spacing: .02em; min-height: 36px; padding: 0 9px; }
+@media (max-width: 400px) { .topbar { gap: 6px; } .sync-status { display: none; } .brand { margin-right: auto; } }
