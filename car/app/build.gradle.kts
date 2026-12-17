@@ -26,12 +26,14 @@ android {
     }
 
     buildTypes {
+        // the signing key isn't in the repository; without it (e.g. the weekly health check) builds use the default debug key
+        val hasKey = file("../podshelf-car.jks").exists()
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
+            if (hasKey) signingConfig = signingConfigs.getByName("release")
         }
         debug {
-            signingConfig = signingConfigs.getByName("release")
+            if (hasKey) signingConfig = signingConfigs.getByName("release")
         }
     }
 
