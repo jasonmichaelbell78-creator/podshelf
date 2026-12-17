@@ -79,6 +79,10 @@ class PlaybackService : MediaLibraryService() {
                 lastId = mediaItem?.mediaId?.let { epId(it) }
                 updateButtons()
             }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                val title = player.currentMediaItem?.mediaMetadata?.title ?: "an episode"
+                lib.logError("playback", "$title: ${error.errorCodeName}")
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) { lastId?.let { lib.markPlayed(it) }; scope.launch { lib.pushPending() } }
             }

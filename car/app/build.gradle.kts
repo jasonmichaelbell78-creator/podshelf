@@ -4,6 +4,7 @@ plugins {
 }
 
 android {
+    buildFeatures { buildConfig = true }
     namespace = "io.github.podshelf.car"
     compileSdk = 35
 
@@ -11,8 +12,8 @@ android {
         applicationId = "io.github.podshelf.car"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.2.2"
+        versionCode = 8
+        versionName = "0.3.0"
     }
 
     signingConfigs {

@@ -187,16 +187,37 @@ class Library private constructor(private val ctx: Context) {
                     try { Drive.update(tok) { Pending.applyTo(it, p) } } catch (e: Exception) { pending.restore(p); throw e }
                 }
                 Drive.read(tok)?.let { state = it } ?: run { status = "Open Podshelf on the web once so it can create your sync file." }
-            } catch (e: Exception) { status = "Drive: ${e.message}" }
+            } catch (e: Exception) { status = "Drive: ${e.message}"; logError("drive", e.message ?: "Drive error") }
         }
         lastStateRead = System.currentTimeMillis()
         // also fetch feeds when the shared state names a feed the car doesn't have yet
         val have = shows.map { it.url }.toSet()
         val wanted = (state.optJSONObject("feeds")?.keys()?.asSequence()?.toList() ?: emptyList()) + twins().keys
-        if (feeds || wanted.any { it !in have }) { fetchFeeds(); lastRefresh = System.currentTimeMillis() }
+        if (feeds || wanted.any { it !in have }) {
+            fetchFeeds(); lastRefresh = System.currentTimeMillis()
+            if (tok != null) try { writeHealth(tok) } catch (_: Exception) {}
+        }
         if (tok != null && !status.startsWith("Drive") && !status.startsWith("Open Podshelf")) status = "Synced"
         saveCache(); onChanged?.invoke()
         true
+    }
+
+    // ---------- health log: what Podshelf's Health tab and the weekly check read ----------
+    @Volatile private var feedFailures: Map<String, String> = emptyMap()
+    private val errors = java.util.Collections.synchronizedList(ArrayList<JSONObject>())
+    /** Note a problem (a failed play, a crash in a sync) for the health log. Keeps the last 20. */
+    fun logError(where: String, msg: String) {
+        errors.add(JSONObject().put("at", System.currentTimeMillis()).put("where", where).put("msg", msg.take(200)))
+        while (errors.size > 20) errors.removeAt(0)
+    }
+    private fun writeHealth(tok: String) {
+        val now = System.currentTimeMillis()
+        val ff = JSONArray(); for ((u, m) in feedFailures) ff.put(JSONObject().put("url", u).put("msg", m))
+        val errs = JSONArray(); synchronized(errors) { for (e in errors) errs.put(e) }
+        val car = JSONObject().put("at", now).put("syncAt", now).put("version", BuildConfig.VERSION_NAME)
+            .put("shows", shows.size).put("upNext", upNext().size).put("favorites", favorites().size)
+            .put("feedFailures", ff).put("errors", errs)
+        Drive.update(tok) { st -> st.put("health", (st.optJSONObject("health") ?: JSONObject()).put("car", car)) }
     }
 
     @Volatile var lastStateRead = 0L; private set
@@ -207,7 +228,7 @@ class Library private constructor(private val ctx: Context) {
         val needFeeds = force || now - lastRefresh > 15 * 60000
         if (!needFeeds && now - lastStateRead < 60000) return
         if (!syncing.compareAndSet(false, true)) return
-        try { refresh(feeds = needFeeds) } catch (_: Exception) {} finally { syncing.set(false) }
+        try { refresh(feeds = needFeeds) } catch (e: Exception) { logError("sync", e.message ?: e.javaClass.simpleName) } finally { syncing.set(false) }
     }
 
     /** Push car changes only (quick, for pause / stop). */
@@ -224,7 +245,9 @@ class Library private constructor(private val ctx: Context) {
         urls.addAll(twins().keys)
         val gate = Semaphore(6)
         val old = shows.associateBy { it.url }
-        val results = urls.map { u -> async { gate.withPermit { try { Feeds.fetch(u) } catch (_: Exception) { old[u] } } } }.awaitAll()
+        val failed = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val results = urls.map { u -> async { gate.withPermit { try { Feeds.fetch(u) } catch (e: Exception) { failed[u] = (e.message ?: e.javaClass.simpleName).take(120); old[u] } } } }.awaitAll()
+        feedFailures = HashMap(failed)
         val twinFor = twins()
         shows = results.filterNotNull().map { s ->
             // a YouTube show's audio feed keeps the YouTube name you know it by

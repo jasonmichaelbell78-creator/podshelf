@@ -1,5 +1,18 @@
 'use strict';
-const APP_VERSION = 55; // bumped on every release; must match version.json
+const APP_VERSION = 56; // bumped on every release; must match version.json
+// ---------- Health: remember the last few things that went wrong, for Settings > Health ----------
+const healthErrors = (() => { try { return JSON.parse(localStorage.getItem('healthErrors') || '[]'); } catch { return []; } })();
+function logHealthError(where, msg) {
+  msg = String(msg || '').slice(0, 220); if (!msg) return;
+  const last = healthErrors[healthErrors.length - 1];
+  if (last && last.msg === msg && Date.now() - last.at < 60e3) return; // don't log the same thing over and over
+  healthErrors.push({ at: Date.now(), where, msg, v: APP_VERSION });
+  while (healthErrors.length > 25) healthErrors.shift();
+  try { localStorage.setItem('healthErrors', JSON.stringify(healthErrors)); } catch {}
+}
+window.addEventListener('error', ev => logHealthError('page', ev.message + (ev.lineno ? ` (line ${ev.lineno})` : '')));
+window.addEventListener('unhandledrejection', ev => logHealthError('background', (ev.reason && (ev.reason.message || ev.reason)) || 'unknown'));
+{ const ce = console.error.bind(console); console.error = (...a) => { try { logHealthError('caught', a.map(x => (x && x.message) || String(x)).join(' ')); } catch {} ce(...a); }; }
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -164,12 +177,19 @@ function cloudPayload() {
   const savedMeta = {}, favMeta = {};
   for (const id in st.saved) { const e = lib.episodes[id] || st.savedMeta[id]; if (e) savedMeta[id] = metaOf(e); }
   for (const id in st.fav) { const e = lib.episodes[id] || st.favMeta[id]; if (e) favMeta[id] = metaOf(e); }
-  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, fav: st.fav, unfav: st.unfav, favShows: st.favShows, favMeta, taste: st.taste, audioTwins: st.audioTwins, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, feeds: st.feeds, follows: st.follows, savedMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0 };
+  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, fav: st.fav, unfav: st.unfav, favShows: st.favShows, favMeta, taste: st.taste, audioTwins: st.audioTwins, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, feeds: st.feeds, follows: st.follows, savedMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0, health: { app: appHealth(), car: st.healthCar || null } };
 }
 
 // Merge another device's state into ours: for each item, the most recent change wins.
+// Make sure every part of the saved state exists, so data from an older or partial copy can't crash anything.
+function ensureStateShape() {
+  for (const k of ['watched', 'saved', 'unwatched', 'unsaved', 'progress', 'hiddenRec', 'showPrefs', 'savedMeta', 'feeds', 'follows', 'fav', 'unfav', 'favMeta', 'favShows', 'audioTwins'])
+    if (!st[k] || typeof st[k] !== 'object') st[k] = {};
+}
+ensureStateShape();
 function mergeState(c) {
   if (!c || typeof c !== 'object') return;
+  ensureStateShape();
   const pairs = [['watched', 'unwatched'], ['saved', 'unsaved'], ['fav', 'unfav']];
   for (const [on, off] of pairs) {
     const ids = new Set([...Object.keys(st[on]), ...Object.keys(st[off]), ...Object.keys(c[on] || {}), ...Object.keys(c[off] || {})]);
@@ -195,6 +215,7 @@ function mergeState(c) {
   for (const id of Object.keys(st.favMeta)) if (!st.fav[id]) delete st.favMeta[id];
   for (const [id, f] of Object.entries(c.favShows || {})) if (!st.favShows[id] || later(f.at, st.favShows[id].at)) st.favShows[id] = f;
   if (c.taste && later(c.taste.at, (st.taste || {}).at)) st.taste = c.taste;
+  const hc = c.health && c.health.car; if (hc && later(hc.at, (st.healthCar || {}).at)) st.healthCar = hc; // the car's own log
   for (const [id, t] of Object.entries(c.audioTwins || {})) if (!st.audioTwins[id] || later(t.at, st.audioTwins[id].at)) st.audioTwins[id] = t;
   if (later(c.interestsAt, settings.interestsAt)) { settings.interests = c.interests || ''; settings.interestsAt = c.interestsAt; store.set('settings', settings); }
   // keep tombstones from growing forever
@@ -225,6 +246,7 @@ async function cloudSync() {
     }
     store.set('cloudAt', Date.now());
     prune(); fillChannelFilter(); render(); updatePlayerButtons();
+    updateHealthDot();
     if (Object.entries(st.feeds).some(([u, f]) => f.on && !(lib.channels[feedChId(u)] || {}).lastFetch)) refreshFeeds(false).catch(() => {});
   } catch (e) {
     console.error(e); toast('Cross-device sync: ' + (e.message || e), 6000);
@@ -1526,6 +1548,7 @@ function showSettingsTab(t) {
   document.querySelectorAll('#settingsTabs [data-stab]').forEach(b => b.classList.toggle('on', b.dataset.stab === t));
   document.querySelectorAll('#settingsDlg [data-spanel]').forEach(p => { p.hidden = p.dataset.spanel !== t; });
   if (t === 'car') renderCarList();
+  if (t === 'health') renderHealth();
 }
 // Settings > Car: every show you follow and whether it reaches the car.
 function renderCarList() {
@@ -1539,6 +1562,74 @@ function renderCarList() {
   $('#carList').innerHTML = `<p class="muted">${inCar} of ${rows.length} shows reach the car.</p>` + rows.map(r => `<div class="car-row${r.feeds.length ? '' : ' out'}">
     <span class="car-name">${r.fav ? '★ ' : ''}${esc(r.c.title)}</span>
     <span class="car-stat">${r.feeds.length ? (r.c.kind === 'rss' ? 'In the car: podcast feed' : 'In the car via ' + esc(r.feeds.join(' + '))) : 'Not in the car: no podcast version found'}</span></div>`).join('');
+}
+
+/* ---------- Health check (Settings > Health) ---------- */
+const HEALTH = { staleTimes: 3, staleMinDays: 4, quotaWarn: 0.8, phoneSyncDays: 2, errorDays: 7 };
+function carFeedsFor(c) {
+  if (c.kind === 'rss') return [c.title];
+  const out = []; for (const [id, t] of Object.entries(st.audioTwins || {})) if (id.split('~')[0] === c.id && t.on) out.push(t.feedTitle || t.title || 'podcast feed');
+  return out;
+}
+// A show is stuck when it has gone quiet for much longer than it usually goes between episodes.
+function staleShows() {
+  const now = Date.now(), byCh = {};
+  for (const e of Object.values(lib.episodes)) if (e.live !== 'upcoming') (byCh[e.ch] = byCh[e.ch] || []).push(e.at);
+  const out = [];
+  for (const c of Object.values(lib.channels)) {
+    if (c.subscribed === false || c.included === false) continue;
+    const ts = (byCh[c.id] || []).filter(Boolean).sort((a, b) => b - a).slice(0, 12);
+    if (ts.length < 4) continue;
+    const gaps = []; for (let i = 0; i < ts.length - 1; i++) gaps.push(ts[i] - ts[i + 1]);
+    gaps.sort((a, b) => a - b); const usual = gaps[Math.floor(gaps.length / 2)];
+    if (usual > 45 * 864e5) continue; // shows that post rarely or irregularly can't be judged
+    const quiet = now - ts[0];
+    if (quiet > Math.max(HEALTH.staleTimes * usual, HEALTH.staleMinDays * 864e5)) out.push({ c, quiet, usual, last: ts[0] });
+  }
+  return out.sort((a, b) => b.quiet / b.usual - a.quiet / a.usual);
+}
+function appHealth() {
+  const failedFeeds = Object.values(lib.channels).filter(c => c.kind === 'rss' && c.error && c.subscribed !== false).map(c => ({ title: c.title, msg: c.error }));
+  return { at: Date.now(), version: APP_VERSION, lastSync: lib.lastSync || 0, cloudAt: store.get('cloudAt', 0), quotaDay: lib.quotaDay || '', quotaUsed: lib.quotaUsed || 0,
+    failedFeeds, stale: DEMO ? [] : staleShows().slice(0, 30).map(x => ({ title: x.c.title, days: Math.round(x.quiet / 864e5), usualDays: +(x.usual / 864e5).toFixed(1) })),
+    errors: healthErrors.slice(-20) };
+}
+const hAgo = t => { if (!t) return 'never'; const m = (Date.now() - t) / 60e3; return m < 2 ? 'just now' : m < 120 ? Math.round(m) + ' min ago' : m < 2880 ? Math.round(m / 60) + ' hours ago' : Math.round(m / 1440) + ' days ago'; };
+const hDays = ms => { const d = ms / 864e5; return d < 1.5 ? Math.max(1, Math.round(d * 24)) + ' hours' : Math.round(d) + ' days'; };
+function healthChecks() {
+  const now = Date.now(), checks = [];
+  const add = (name, ok, summary, items = []) => checks.push({ name, ok, summary, items });
+  if (!DEMO && !lib.lastSync) { add('Setup', false, 'Not signed in yet: tap Sync to connect your YouTube account.'); return checks; }
+  const stale = DEMO ? [] : staleShows();
+  add('Shows that seem stuck', !stale.length, stale.length ? `${stale.length} show${stale.length > 1 ? 's have' : ' has'} gone quiet for much longer than usual.` : 'Every show is posting on its usual schedule.',
+    stale.slice(0, 15).map(x => `${x.c.title}: nothing new in ${hDays(x.quiet)} (usually every ${hDays(x.usual)})`));
+  const bad = Object.values(lib.channels).filter(c => c.kind === 'rss' && c.error && c.subscribed !== false);
+  add('Podcast feeds', !bad.length, bad.length ? `${bad.length} feed${bad.length > 1 ? 's' : ''} won't load.` : 'Every podcast feed loads.', bad.map(c => `${c.title || 'A feed'}: ${c.error}`));
+  const favOut = Object.values(lib.channels).filter(c => c.subscribed !== false && c.included !== false && isFavShow(c.id) && !carFeedsFor(c).length);
+  const car = st.healthCar;
+  const carFails = (car && car.feedFailures) || [];
+  add('Car', !carFails.length, (favOut.length ? `${favOut.length} favorite show${favOut.length > 1 ? 's' : ''} can't play in the car (no podcast version). ` : 'Every favorite show reaches the car. ')
+    + (car ? `Podshelf Car ${car.version || ''} last synced ${hAgo(car.syncAt)}.` : 'Podshelf Car hasn\'t reported in yet.'),
+    [...carFails.map(f => `Car couldn't load a feed: ${f.url.replace(/^https?:\/\//, '').slice(0, 60)} (${f.msg})`), ...favOut.map(c => `Not in the car: ${c.title}`)]);
+  const cloudAt = store.get('cloudAt', 0);
+  const syncOk = DEMO || (cloudAt && now - cloudAt < HEALTH.phoneSyncDays * 864e5);
+  add('Sync', syncOk, `${cloudAt ? 'This device last saved to Drive ' + hAgo(cloudAt) : "This device hasn't saved to Drive yet"}; last full YouTube sync ${hAgo(lib.lastSync)}.`);
+  const used = lib.quotaDay === today() ? (lib.quotaUsed || 0) : 0;
+  add('YouTube daily limit', used < 10000 * HEALTH.quotaWarn, `${used.toLocaleString()} of 10,000 used today${used >= 10000 * HEALTH.quotaWarn ? ': close to the limit, syncing may stop until tomorrow' : ''}.`);
+  const recent = healthErrors.filter(e => now - e.at < HEALTH.errorDays * 864e5);
+  const carErr = ((car && car.errors) || []).filter(e => now - e.at < HEALTH.errorDays * 864e5);
+  add('Errors in the last week', !recent.length && !carErr.length, recent.length || carErr.length ? `${recent.length} on this device, ${carErr.length} in the car.` : 'None.',
+    [...recent.slice(-8).reverse().map(e => `${hAgo(e.at)} (${e.where}): ${e.msg}`), ...carErr.slice(-5).reverse().map(e => `Car, ${hAgo(e.at)} (${e.where}): ${e.msg}`)]);
+  return checks;
+}
+function renderHealth() {
+  const checks = healthChecks();
+  $('#healthList').innerHTML = checks.map(k => `<div class="health-row ${k.ok ? 'ok' : 'warn'}"><div class="health-head"><span class="health-mark">${k.ok ? '✓' : '!'}</span><b>${esc(k.name)}</b></div>
+    <div class="health-sum">${esc(k.summary)}</div>${k.items.length ? `<ul>${k.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : ''}</div>`).join('');
+}
+function updateHealthDot() {
+  let warn = false; try { warn = healthChecks().some(k => !k.ok); } catch (e) { warn = false; }
+  $('#settingsBtn').classList.toggle('has-dot', warn);
 }
 
 /* ---------- Appearance (per device; dark by default) ---------- */
@@ -1793,6 +1884,7 @@ function bind() {
   $('#webClose').addEventListener('click', () => closeWeb());
   $('#followYes').addEventListener('click', acceptFollow);
   $('#followNo').addEventListener('click', hideFollowPrompt);
+  $('#healthClear').addEventListener('click', () => { healthErrors.length = 0; try { localStorage.removeItem('healthErrors'); } catch {} renderHealth(); updateHealthDot(); });
   $('#carRecheck').addEventListener('click', async () => {
     const b = $('#carRecheck'); b.disabled = true; b.textContent = 'Checking… (a few minutes)';
     lib.twinsAt = 0; lib.twinMiss = {};
@@ -1999,6 +2091,7 @@ if (!DEMO && settings.clientId && tokenValid()) {
   setTimeout(() => toast('New: watched and saved lists can now sync across devices. Tap Sync and allow Google Drive access.', 8000), 800);
 }
 setInterval(idleStatus, 60e3);
+setTimeout(updateHealthDot, 3000); setInterval(updateHealthDot, 10 * 60e3);
 if (!DEMO) refreshFeeds(false).catch(() => {});
 
 /* ---------- Auto-update: check for a new version on open, on return to the app, and every 10 minutes ---------- */
