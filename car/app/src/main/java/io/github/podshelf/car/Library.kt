@@ -112,6 +112,24 @@ class Library private constructor(private val ctx: Context) {
         val fromShows = all().filter { it.feedUrl in favUrls && !isWatched(it.id) }.sortedByDescending { it.at }.take(60)
         return (starred + fromShows).distinctBy { it.id }.sortedByDescending { it.at }.take(100)
     }
+    /** For the Health section on the phone screen. */
+    fun healthLines(): List<String> {
+        val out = ArrayList<String>()
+        val now = System.currentTimeMillis()
+        fun ago(t: Long): String { val m = (now - t) / 60000; return when { t <= 0 -> "never"; m < 2 -> "just now"; m < 120 -> "$m min ago"; m < 2880 -> "${m / 60} hours ago"; else -> "${m / 1440} days ago" } }
+        out += "Version ${BuildConfig.VERSION_NAME}. Podshelf settings read ${ago(lastStateRead)}; episodes checked ${ago(lastRefresh)}."
+        val titleOf = HashMap<String, String>(); for (s in shows) titleOf[s.url] = s.title
+        val tw = state.optJSONObject("audioTwins"); if (tw != null) for (k in tw.keys()) tw.optJSONObject(k)?.let { titleOf.putIfAbsent(it.optString("url"), it.optString("title")) }
+        val ff = feedFailures
+        out += if (ff.isEmpty()) "✓ Every podcast feed loaded." else "! ${ff.size} feed(s) didn't load: " + ff.entries.joinToString("; ") { (u, m) -> "${titleOf[u] ?: u.substringAfter("//").take(40)} ($m)" }
+        val (favN, found) = favShowReport()
+        val ytOnly = favN - found.size
+        out += "★ ${found.size} of $favN favorite shows are in the car" + (if (ytOnly > 0) " ($ytOnly have no podcast version, so they can't play here)." else ".")
+        val recent = synchronized(errors) { errors.filter { now - it.optLong("at") < 7 * 86400000L } }
+        out += if (recent.isEmpty()) "✓ No errors in the last week." else "! ${recent.size} error(s) this week. Latest: " + recent.takeLast(3).reversed().joinToString("; ") { "${ago(it.optLong("at"))}, ${it.optString("where")}: ${it.optString("msg")}" }
+        return out
+    }
+
     /** For the phone screen: how many favorite shows Podshelf has, and which ones the car found. */
     fun favShowReport(): Pair<Int, List<String>> {
         val fs = obj("favShows"); var n = 0
@@ -217,6 +235,12 @@ class Library private constructor(private val ctx: Context) {
         val car = JSONObject().put("at", now).put("syncAt", now).put("version", BuildConfig.VERSION_NAME)
             .put("shows", shows.size).put("upNext", upNext().size).put("favorites", favorites().size)
             .put("feedFailures", ff).put("errors", errs)
+            // what the car actually lists, so the health check can compare it with what the phone expects
+            .put("lists", JSONObject()
+                .put("upNext", JSONArray(upNext().take(60).map { it.id }))
+                .put("favorites", JSONArray(favorites().map { it.id }))
+                .put("favShowFeeds", JSONArray(favShowUrls().toList()))
+                .put("feeds", JSONArray(shows.map { it.url })))
         Drive.update(tok) { st -> st.put("health", (st.optJSONObject("health") ?: JSONObject()).put("car", car)) }
     }
 

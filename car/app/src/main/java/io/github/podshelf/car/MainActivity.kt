@@ -22,6 +22,7 @@ import java.util.Date
 class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var counts: TextView
+    private lateinit var health: TextView
     private lateinit var signIn: Button
     private val lib by lazy { Library.get(this) }
 
@@ -38,6 +39,8 @@ class MainActivity : ComponentActivity() {
         col.addView(label("Your podcasts in Android Auto. Favorites, played status and where you stopped sync with Podshelf on your other devices. Settings and adding shows happen in Podshelf on the web.", 15f, muted))
         status = label("", 15f, text); col.addView(status)
         counts = label("", 14f, muted); col.addView(counts)
+        col.addView(label("Health", 18f, text))
+        health = label("", 14f, muted); col.addView(health)
         signIn = Button(this).apply { this.text = "Sign in to Google"; setOnClickListener { refresh(interactive = true) } }
         col.addView(signIn)
         col.addView(Button(this).apply { this.text = "Sync now"; setOnClickListener { refresh() } })
@@ -69,6 +72,7 @@ class MainActivity : ComponentActivity() {
 
     private fun show() {
         status.text = lib.status + if (lib.lastRefresh > 0) " · " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(lib.lastRefresh)) else ""
+        health.text = try { lib.healthLines().joinToString("\n\n") } catch (e: Exception) { "Health check unavailable: ${e.message}" }
         val (favN, favFound) = lib.favShowReport()
         counts.text = "${lib.showList().size} shows · ${lib.upNext().size} in Up Next · ${lib.inProgress().size} in progress · ${lib.favorites().size} favorites" +
             "\n\nFavorite shows in Podshelf: $favN. Found in the car (${favFound.size}): " + favFound.joinToString(", ").ifEmpty { "none" }
