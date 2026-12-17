@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 54; // bumped on every release; must match version.json
+const APP_VERSION = 55; // bumped on every release; must match version.json
 
 /* ---------- Constants and storage ---------- */
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
@@ -322,7 +322,21 @@ async function sync() {
 
 // Pull the newest items of a YouTube playlist into the library under channel id cid.
 async function fetchPlaylist(playlistId, cid) {
-  const j = await api('playlistItems', { part: 'snippet,contentDetails', playlistId, maxResults: settings.perChannel });
+  let j = await api('playlistItems', { part: 'snippet,contentDetails', playlistId, maxResults: 50 });
+  // Some playlists add new videos at the bottom (oldest first). The API can only read from the top,
+  // so for those, page through to the end and keep the newest ones.
+  const when = it => Date.parse((it.contentDetails || {}).videoPublishedAt || (it.snippet || {}).publishedAt) || 0;
+  const its = j.items || [];
+  const oldestFirst = its.length > 1 && when(its[0]) && when(its[its.length - 1]) > when(its[0]);
+  if (oldestFirst && j.nextPageToken) {
+    let items = its, tok = j.nextPageToken, pages = 1;
+    while (tok && pages < 40) {
+      const nx = await api('playlistItems', { part: 'snippet,contentDetails', playlistId, maxResults: 50, pageToken: tok });
+      items = items.concat(nx.items || []).slice(-150); tok = nx.nextPageToken; pages++;
+    }
+    j = { items };
+  }
+  j.items = (j.items || []).slice().sort((a, b) => when(b) - when(a)).slice(0, settings.perChannel);
   const need = [];
   const followed = cid.startsWith('yt:');
   for (const it of j.items || []) {
@@ -1006,9 +1020,15 @@ function fillChannelFilter() {
   const sel = $('#fChannel');
   const chans = Object.values(lib.channels).filter(c => c.included !== false && c.subscribed !== false && creatorFits(c))
     .sort((a, b) => a.title.localeCompare(b.title));
-  sel.innerHTML = '<option value="">All creators</option>' + chans.map(c => `<option value="${esc(c.id)}">${esc(c.title)}</option>`).join('');
+  const html = '<option value="">All creators</option>' + chans.map(c => `<option value="${esc(c.id)}">${esc(c.title)}</option>`).join('');
   if (ui.channel && !chans.some(c => c.id === ui.channel)) ui.channel = '';
-  sel.value = ui.channel;
+  // Rebuilding the list while it's open throws you back to the top, so only rebuild when it changed
+  // and never while you're picking from it (it catches up once you've closed it).
+  if (html !== sel.dataset.built) {
+    if (document.activeElement === sel) { sel.dataset.stale = '1'; return; }
+    sel.innerHTML = html; sel.dataset.built = html;
+  }
+  if (sel.value !== ui.channel) sel.value = ui.channel;
 }
 
 /* ---------- Watched / saved ---------- */
@@ -1744,6 +1764,7 @@ function bind() {
     ui.kind = b.dataset.kind; ui.channel = ''; shown = PAGE; saveUi(); fillChannelFilter(); render();
     if (ui.kind === 'discover') refreshDiscover(false).then(render).catch(() => {});
   });
+  $('#fChannel').addEventListener('blur', () => { if ($('#fChannel').dataset.stale) { delete $('#fChannel').dataset.stale; fillChannelFilter(); } });
   bindSel('#fShow', 'show'); bindSel('#fChannel', 'channel'); bindSel('#fLen', 'len'); bindSel('#fPosted', 'posted'); bindSel('#fSort', 'sort');
   let qt; $('#q').addEventListener('input', ev => { clearTimeout(qt); qt = setTimeout(() => { ui.q = ev.target.value; shown = PAGE; render(); }, 150); });
 
