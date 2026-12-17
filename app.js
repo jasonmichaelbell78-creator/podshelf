@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 59; // bumped on every release; must match version.json
+const APP_VERSION = 60; // bumped on every release; must match version.json
 // ---------- Health: remember the last few things that went wrong, for Settings > Health ----------
 const healthErrors = (() => { try { return JSON.parse(localStorage.getItem('healthErrors') || '[]'); } catch { return []; } })();
 function logHealthError(where, msg) {
@@ -638,8 +638,8 @@ const KNOWN_TWINS = [
   ["matthewcox", "https://feeds.megaphone.fm/RHAPSODYVOICES9767353659"],
   ["mindthegame", "https://rss.art19.com/mind-the-game"],
   ["onwithkaraswisher", "https://feeds.megaphone.fm/VMP1684715893"],
-  ["karaswisher", "https://feeds.megaphone.fm/VMP1684715893"],
   ["pivot", "https://feeds.megaphone.fm/pivot"],
+  ["pivotwithkaraswisher", "https://feeds.megaphone.fm/pivot"],
   ["saveamerica", "https://audioboom.com/channels/5166624.rss"],
   ["ragingmoderates", "https://feeds.megaphone.fm/VMP7229898872"],
   ["scammerpayback", "https://anchor.fm/s/103582d44/podcast/rss"],
@@ -672,11 +672,15 @@ const KNOWN_TWINS = [
 ];
 // A YouTube show that has a second podcast feed: both come into the car (stored as "<channel>~2").
 const KNOWN_EXTRA = [["bulwark", "https://audioboom.com/channels/5149464.rss", "Bulwark Takes"]];
+// Checked in the Dec 17 show audit: these YouTube channels have no podcast of their own (the automatic
+// name match picked an unrelated or dead feed), so they never get car audio. Names as normName gives them.
+const BLOCKED_TWINS = new Set(['startalkplus', 'edgeworksentertainment', 'tinahuang', 'sarthe', 'variety', 'hasanabi', 'bennyblanco',
+  'pcbuilder', 'sabrinaramonov', 'sciencetime', 'selenagomez', 'historyofuniverse']);
 async function findAudioTwins() {
   if (DEMO) return;
   const now = Date.now();
   // v2 rules: retry earlier misses once
-  if ((lib.twinsVer || 1) < 6) { lib.twinsVer = 6; lib.twinsAt = 0; lib.twinMiss = {}; }
+  if ((lib.twinsVer || 1) < 7) { lib.twinsVer = 7; lib.twinsAt = 0; lib.twinMiss = {}; }
   if (now - (lib.twinsAt || 0) < 6 * 3600e3) return;
   lib.twinsAt = now; lib.twinMiss = lib.twinMiss || {};
   buildTypeGuess();
@@ -685,9 +689,15 @@ async function findAudioTwins() {
     const fc = lib.channels[feedCh]; if (!fc || !fc.url) continue;
     if (!st.audioTwins[ytCh] || st.audioTwins[ytCh].url !== fc.url) st.audioTwins[ytCh] = { url: fc.url, title: (lib.channels[ytCh] || {}).title || fc.title, on: true, at: now, linked: true };
   }
+  // Matches the audit found wrong or dead: switch them off, so they leave the car.
+  for (const [id, t] of Object.entries(st.audioTwins)) {
+    const c = lib.channels[id.split('~')[0]];
+    if (c && t.on && BLOCKED_TWINS.has(normName(c.title))) { t.on = false; t.blocked = true; t.at = now; }
+  }
   // Hand-checked pairs (YouTube name -> its podcast feed), compared and verified Dec 2026.
   for (const c of Object.values(lib.channels)) {
     if (c.kind === 'rss') continue;
+    if (BLOCKED_TWINS.has(normName(c.title))) continue;
     const n = normName(c.title); const k = KNOWN_TWINS.find(([key]) => n === key || (key.length >= 8 && n.includes(key)));
     if (!k) continue; const cur = st.audioTwins[c.id];
     if (cur && (cur.linked || cur.url === k[1])) continue;
@@ -706,7 +716,7 @@ async function findAudioTwins() {
   }
   saveState(); // hand-checked matches go up to the car right away, before the slower directory search
   // Every YouTube show you follow (podcast-type first); any that also publish a podcast feed come into the car.
-  const want = Object.values(lib.channels).filter(c => c.kind !== 'rss' && c.subscribed !== false && c.included !== false
+  const want = Object.values(lib.channels).filter(c => c.kind !== 'rss' && c.subscribed !== false && c.included !== false && !BLOCKED_TWINS.has(normName(c.title))
     && !st.audioTwins[c.id] && !(lib.twinMiss[c.id] > now - 14 * 864e5))
     .sort((a, b) => (showType(b.id) === 'podcast') - (showType(a.id) === 'podcast')).slice(0, 150);
   await pool(want, 4, async c => {
