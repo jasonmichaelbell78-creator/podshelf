@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 56; // bumped on every release; must match version.json
+const APP_VERSION = 57; // bumped on every release; must match version.json
 // ---------- Health: remember the last few things that went wrong, for Settings > Health ----------
 const healthErrors = (() => { try { return JSON.parse(localStorage.getItem('healthErrors') || '[]'); } catch { return []; } })();
 function logHealthError(where, msg) {
@@ -521,13 +521,21 @@ function filtered() {
   const minLen = LEN_MIN[ui.len] || 0;
   const maxAge = ui.posted === 'all' ? Infinity : Number(ui.posted) * 864e5;
   const now = Date.now();
+  // A podcast episode that also exists on YouTube is shown as the video. If the podcast is the favorite
+  // (or the starred copy), the video stands in for it on the Favorites tab.
+  const favByTwin = new Set(), starByTwin = new Set();
+  if (ui.kind === 'favorites') for (const f of Object.values(lib.episodes)) if (f.src === 'rss' && f.dup) {
+    const fc = lib.channels[f.ch];
+    if (fc && fc.subscribed !== false && fc.included !== false && isFavShow(f.ch)) favByTwin.add(f.dup);
+    if (st.fav[f.id]) starByTwin.add(f.dup);
+  }
   const arr = Object.values(lib.episodes).filter(e => {
     const ch = lib.channels[e.ch];
-    const chOn = ch && ch.included !== false && ch.subscribed !== false;
+    const chOn = (ch && ch.included !== false && ch.subscribed !== false) || favByTwin.has(e.id);
     // Favorites tab: a feed of your favorite shows' episodes, plus any single episodes you starred.
     const favTab = ui.kind === 'favorites';
-    const starred = !!st.fav[e.id];
-    if (favTab && !starred && !(chOn && isFavShow(e.ch))) return false;
+    const starred = !!st.fav[e.id] || starByTwin.has(e.id);
+    if (favTab && !starred && !(chOn && (isFavShow(e.ch) || favByTwin.has(e.id)))) return false;
     if (!chOn && !(favTab && starred) && !(ui.show === 'saved' && st.saved[e.id])) return false;
     if (e.live === 'upcoming' || e.dup) return false;
     if (ui.channel && e.ch !== ui.channel) return false;
