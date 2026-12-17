@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 57; // bumped on every release; must match version.json
+const APP_VERSION = 58; // bumped on every release; must match version.json
 // ---------- Health: remember the last few things that went wrong, for Settings > Health ----------
 const healthErrors = (() => { try { return JSON.parse(localStorage.getItem('healthErrors') || '[]'); } catch { return []; } })();
 function logHealthError(where, msg) {
@@ -1573,7 +1573,7 @@ function renderCarList() {
 }
 
 /* ---------- Health check (Settings > Health) ---------- */
-const HEALTH = { staleTimes: 3, staleMinDays: 4, quotaWarn: 0.8, phoneSyncDays: 2, errorDays: 7 };
+const HEALTH = { staleTimes: 2.5, staleMinDays: 7, quotaWarn: 0.8, phoneSyncDays: 2, errorDays: 7 };
 function carFeedsFor(c) {
   if (c.kind === 'rss') return [c.title];
   const out = []; for (const [id, t] of Object.entries(st.audioTwins || {})) if (id.split('~')[0] === c.id && t.on) out.push(t.feedTitle || t.title || 'podcast feed');
@@ -1586,12 +1586,15 @@ function staleShows() {
   const out = [];
   for (const c of Object.values(lib.channels)) {
     if (c.subscribed === false || c.included === false) continue;
-    const ts = (byCh[c.id] || []).filter(Boolean).sort((a, b) => b - a).slice(0, 12);
-    if (ts.length < 4) continue;
+    const ts = (byCh[c.id] || []).filter(Boolean).sort((a, b) => b - a).slice(0, 20);
+    if (ts.length < 5) continue;
     const gaps = []; for (let i = 0; i < ts.length - 1; i++) gaps.push(ts[i] - ts[i + 1]);
-    gaps.sort((a, b) => a - b); const usual = gaps[Math.floor(gaps.length / 2)];
-    if (usual > 45 * 864e5) continue; // shows that post rarely or irregularly can't be judged
+    gaps.sort((a, b) => a - b);
+    // Compare with the show's longer normal breaks, so bursty channels and regular week-off shows aren't flagged.
+    const usual = gaps[Math.floor(0.9 * (gaps.length - 1))];
+    if (usual > 60 * 864e5) continue; // shows that post rarely or irregularly can't be judged
     const quiet = now - ts[0];
+    if (quiet >= 180 * 864e5) continue; // inactive for 6+ months: not "stuck", just retired
     if (quiet > Math.max(HEALTH.staleTimes * usual, HEALTH.staleMinDays * 864e5)) out.push({ c, quiet, usual, last: ts[0] });
   }
   return out.sort((a, b) => b.quiet / b.usual - a.quiet / a.usual);
@@ -1610,7 +1613,7 @@ function healthChecks() {
   if (!DEMO && !lib.lastSync) { add('Setup', false, 'Not signed in yet: tap Sync to connect your YouTube account.'); return checks; }
   const stale = DEMO ? [] : staleShows();
   add('Shows that seem stuck', !stale.length, stale.length ? `${stale.length} show${stale.length > 1 ? 's have' : ' has'} gone quiet for much longer than usual.` : 'Every show is posting on its usual schedule.',
-    stale.slice(0, 15).map(x => `${x.c.title}: nothing new in ${hDays(x.quiet)} (usually every ${hDays(x.usual)})`));
+    stale.slice(0, 15).map(x => `${x.c.title}: nothing new in ${hDays(x.quiet)} (normally never more than ${hDays(x.usual)} between)`));
   const bad = Object.values(lib.channels).filter(c => c.kind === 'rss' && c.error && c.subscribed !== false);
   add('Podcast feeds', !bad.length, bad.length ? `${bad.length} feed${bad.length > 1 ? 's' : ''} won't load.` : 'Every podcast feed loads.', bad.map(c => `${c.title || 'A feed'}: ${c.error}`));
   const favOut = Object.values(lib.channels).filter(c => c.subscribed !== false && c.included !== false && isFavShow(c.id) && !carFeedsFor(c).length);
@@ -1624,7 +1627,7 @@ function healthChecks() {
   add('Sync', syncOk, `${cloudAt ? 'This device last saved to Drive ' + hAgo(cloudAt) : "This device hasn't saved to Drive yet"}; last full YouTube sync ${hAgo(lib.lastSync)}.`);
   const used = lib.quotaDay === today() ? (lib.quotaUsed || 0) : 0;
   add('YouTube daily limit', used < 10000 * HEALTH.quotaWarn, `${used.toLocaleString()} of 10,000 used today${used >= 10000 * HEALTH.quotaWarn ? ': close to the limit, syncing may stop until tomorrow' : ''}.`);
-  const recent = healthErrors.filter(e => now - e.at < HEALTH.errorDays * 864e5);
+  const recent = healthErrors.filter(e => now - e.at < HEALTH.errorDays * 864e5 && !/failed to fetch|networkerror|load failed/i.test(e.msg));
   const carErr = ((car && car.errors) || []).filter(e => now - e.at < HEALTH.errorDays * 864e5);
   add('Errors in the last week', !recent.length && !carErr.length, recent.length || carErr.length ? `${recent.length} on this device, ${carErr.length} in the car.` : 'None.',
     [...recent.slice(-8).reverse().map(e => `${hAgo(e.at)} (${e.where}): ${e.msg}`), ...carErr.slice(-5).reverse().map(e => `Car, ${hAgo(e.at)} (${e.where}): ${e.msg}`)]);
