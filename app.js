@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 58; // bumped on every release; must match version.json
+const APP_VERSION = 59; // bumped on every release; must match version.json
 // ---------- Health: remember the last few things that went wrong, for Settings > Health ----------
 const healthErrors = (() => { try { return JSON.parse(localStorage.getItem('healthErrors') || '[]'); } catch { return []; } })();
 function logHealthError(where, msg) {
@@ -765,7 +765,7 @@ function discoverFeed() {
     const c = lib.channels[e.ch]; if (!c || c.subscribed === false || c.included === false) continue;
     add(e);
   }
-  for (const e of Object.values(lib.disc.items)) add(e);
+  for (const e of Object.values((lib.disc || {}).items || {})) add(e);
   const score = e => {
     let sc = (T.ch[e.ch] || 0);
     for (const w of titleWords(e.title)) sc += (T.w[w] || 0) * DK('wordWeight');
@@ -2065,7 +2065,7 @@ function loadDemo() {
   const shows = ['Lunch Break Talk', 'The Long Haul Hour', 'Deep Field Science', 'Two Guys One Mic', 'Sideline Report', 'History Nerds', 'Midnight Mysteries', 'Build It Weekly'];
   const words = ['Why', 'Inside', 'The truth about', 'Talking', 'Everything on', 'Breaking down', 'Q&A:', 'Live from'];
   const topics = ['the new season', 'black holes', 'road trips', 'the trade deadline', 'ancient Rome', 'a cold case', 'tiny houses', 'our worst jobs', 'AI tools', 'Nashville food'];
-  lib = { channels: {}, episodes: {}, lastSync: Date.now() - 20 * 60e3, quotaDay: '', quotaUsed: 0 };
+  lib = { channels: {}, episodes: {}, lastSync: Date.now() - 20 * 60e3, quotaDay: '', quotaUsed: 0, disc: { items: {}, day: '', searches: 0, lastAt: 0, used: [] } };
   shows.forEach((t, i) => { const id = 'UCdemo' + i; lib.channels[id] = { id, title: t, thumb: '', included: true, subscribed: true }; });
   let n = 0; const now = Date.now();
   for (const cid of Object.keys(lib.channels)) {
