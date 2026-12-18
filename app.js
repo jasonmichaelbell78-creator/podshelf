@@ -113,7 +113,9 @@ function waitForGIS() {
 /* Stay signed in: a small helper (helper/worker.js, on Cloudflare) holds the app's Google secret and trades a
    long-lived "refresh" pass for a new 1-hour pass whenever one runs out, so Google doesn't ask again.
    Without a helper set in Settings, the app uses Google's 1-hour sign-in as before. */
-const helperUrl = () => (settings.tokenHelper || '').trim().replace(/\/+$/, '');
+// Jason's helper; Settings can point somewhere else (or set it to "off" to use Google's 1-hour sign-in only)
+const DEFAULT_HELPER = 'https://podshelf-signin.jasonmichaelbell78.workers.dev';
+const helperUrl = () => { const v = (settings.tokenHelper == null ? DEFAULT_HELPER : settings.tokenHelper).trim(); return v === 'off' ? '' : v.replace(/\/+$/, ''); };
 const hasRefresh = () => !!(helperUrl() && store.get('rt', ''));
 async function helperCall(path, body) {
   const r = await fetch(helperUrl() + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -1796,7 +1798,7 @@ function bindTags() {
 /* ---------- Settings and Shows dialogs ---------- */
 function openSettings() {
   $('#sClientId').value = settings.clientId;
-  $('#sHelper').value = settings.tokenHelper || '';
+  $('#sHelper').value = settings.tokenHelper == null ? DEFAULT_HELPER : settings.tokenHelper;
   $('#sPer').value = String(settings.perChannel);
   $('#sInterests').value = settings.interests;
   renderTags();
@@ -1909,8 +1911,8 @@ function bind() {
     if (cid !== settings.clientId) { auth = { token: null, exp: 0 }; store.del('auth'); store.del('everSigned'); }
     settings.clientId = cid;
     const hu = $('#sHelper').value.trim();
-    if (hu !== (settings.tokenHelper || '')) { store.del('rt'); store.del('rtScope'); if (hu) toast('Tap Sync once to sign in; after that Google won\'t keep asking.', 6000); }
-    if (hu && !/^https:\/\//.test(hu)) toast('The sign-in helper address must start with https://'); else settings.tokenHelper = hu;
+    if (hu !== (settings.tokenHelper == null ? DEFAULT_HELPER : settings.tokenHelper)) { store.del('rt'); store.del('rtScope'); if (hu) toast('Tap Sync once to sign in; after that Google won\'t keep asking.', 6000); }
+    if (hu && hu !== 'off' && !/^https:\/\//.test(hu)) toast('The sign-in helper address must start with https://'); else settings.tokenHelper = hu;
     settings.perChannel = Number($('#sPer').value) || 15;
     settings.proxy = $('#sProxy').value.trim();
     settings.theme = $('#sTheme').value; applyTheme();
