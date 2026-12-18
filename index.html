@@ -13,7 +13,7 @@
 <link rel="icon" type="image/svg+xml" href="icons/logo.svg">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="styles.css?v=60">
+<link rel="stylesheet" href="styles.css?v=61">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -141,6 +141,10 @@
       <input id="sClientId" type="text" autocomplete="off" spellcheck="false" placeholder="xxxxxxxx.apps.googleusercontent.com">
     </label>
     <p class="muted">Authorized JavaScript origin for this copy: <code id="originHint2"></code></p>
+    <label class="field"><span>Sign-in helper (keeps you signed in)</span>
+      <input id="sHelper" type="url" autocomplete="off" spellcheck="false" placeholder="https://podshelf-signin.yourname.workers.dev">
+    </label>
+    <p class="muted">Type <code>off</code> to go without it; Google then asks you to sign in again about once an hour.</p>
     <label class="field"><span>Appearance</span>
       <select id="sTheme">
         <option value="dark">Dark</option>
@@ -268,6 +272,6 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="app.js?v=60"></script>
+<script src="app.js?v=61"></script>
 </body>
 </html>

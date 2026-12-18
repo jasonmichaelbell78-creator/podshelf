@@ -35,6 +35,7 @@ class PlaybackService : MediaLibraryService() {
         const val TAB_FAV = "tab_fav"
         const val TAB_SHOWS = "tab_shows"
         const val SHOW_PREFIX = "show|"
+        const val NOTICE = "notice"
         private const val CMD_BACK = "back15"
         private const val CMD_FWD = "fwd30"
         private const val CMD_FAV = "fav"
@@ -98,7 +99,7 @@ class PlaybackService : MediaLibraryService() {
     private val autoTick: Runnable = object : Runnable {
         override fun run() { autoSync(); handler.postDelayed(this, 15 * 60000L) }
     }
-    private fun autoSync() { scope.launch { lib.autoSync(); refreshLists() } }
+    private fun autoSync(feedAgeMs: Long = 15 * 60000L) { scope.launch { lib.autoSync(feedAgeMs = feedAgeMs); refreshLists() } }
 
     private var lastId: String? = null
     private fun epId(mediaId: String) = mediaId.substringAfter('|', mediaId)
@@ -111,6 +112,8 @@ class PlaybackService : MediaLibraryService() {
 
     private fun refreshLists() {
         for (p in listOf(TAB_UP_NEXT, TAB_PROGRESS, TAB_FAV, TAB_SHOWS)) session.notifyChildrenChanged(p, Int.MAX_VALUE, null)
+        // an open show page updates too, not only the tabs
+        for (s in lib.showList()) session.notifyChildrenChanged(SHOW_PREFIX + s.url, Int.MAX_VALUE, null)
     }
 
     // ---------- items ----------
@@ -118,6 +121,15 @@ class PlaybackService : MediaLibraryService() {
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setIsBrowsable(true).setIsPlayable(false)
             .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_PODCASTS)
             .setExtras(Bundle().apply { putInt(STYLE_BROWSABLE, childStyle); putInt(STYLE_PLAYABLE, STYLE_LIST) }).build()).build()
+
+    /** A line at the top of Up Next when the car couldn't update, so it never looks up to date when it isn't. */
+    private fun noticeItem(): MediaItem? {
+        val p = lib.syncProblem ?: return null
+        val sub = if (lib.lastRefresh > 0) "Last updated ${ago(lib.lastRefresh)}" else "Nothing loaded yet"
+        return MediaItem.Builder().setMediaId(NOTICE)
+            .setMediaMetadata(MediaMetadata.Builder().setTitle("⚠ Not updating: $p").setSubtitle(sub)
+                .setIsBrowsable(true).setIsPlayable(false).setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED).build()).build()
+    }
 
     private fun showItem(s: Show) = MediaItem.Builder().setMediaId(SHOW_PREFIX + s.url)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(s.title).setIsBrowsable(true).setIsPlayable(false)
@@ -204,13 +216,15 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?): ListenableFuture<LibraryResult<MediaItem>> =
-            Futures.immediateFuture(LibraryResult.ofItem(folder(ROOT, "Podshelf"), params)).also { autoSync() } // car connected or app opened
+            Futures.immediateFuture(LibraryResult.ofItem(folder(ROOT, "Podshelf"), params)).also { autoSync(feedAgeMs = 2 * 60000L) } // car connected or app opened: check for new episodes now
 
         override fun onGetChildren(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
             if (parentId == TAB_UP_NEXT || parentId == TAB_FAV || parentId == TAB_PROGRESS) autoSync() // at most once a minute
             val items: List<MediaItem> = when {
                 parentId == ROOT -> listOf(folder(TAB_UP_NEXT, "Up Next"), folder(TAB_PROGRESS, "In Progress"), folder(TAB_FAV, "Favorites"), folder(TAB_SHOWS, "Shows", STYLE_GRID))
                 parentId == TAB_SHOWS -> lib.showList().map { showItem(it) }
+                parentId == NOTICE -> emptyList()
+                parentId == TAB_UP_NEXT -> listOfNotNull(noticeItem()) + listFor(parentId).map { epItem(parentId, it) }
                 else -> listFor(parentId).map { epItem(parentId, it) }
             }
             return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))

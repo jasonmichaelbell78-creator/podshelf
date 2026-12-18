@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 60; // bumped on every release; must match version.json
+const APP_VERSION = 61; // bumped on every release; must match version.json
 // ---------- Health: remember the last few things that went wrong, for Settings > Health ----------
 const healthErrors = (() => { try { return JSON.parse(localStorage.getItem('healthErrors') || '[]'); } catch { return []; } })();
 function logHealthError(where, msg) {
@@ -110,9 +110,77 @@ function waitForGIS() {
     }, 100);
   });
 }
+/* Stay signed in: a small helper (helper/worker.js, on Cloudflare) holds the app's Google secret and trades a
+   long-lived "refresh" pass for a new 1-hour pass whenever one runs out, so Google doesn't ask again.
+   Without a helper set in Settings, the app uses Google's 1-hour sign-in as before. */
+// Jason's helper; Settings can point somewhere else (or set it to "off" to use Google's 1-hour sign-in only)
+const DEFAULT_HELPER = 'https://podshelf-signin.jasonmichaelbell78.workers.dev';
+const helperUrl = () => { const v = (settings.tokenHelper == null ? DEFAULT_HELPER : settings.tokenHelper).trim(); return v === 'off' ? '' : v.replace(/\/+$/, ''); };
+let helperBroken = false;
+const hasRefresh = () => !!(helperUrl() && store.get('rt', ''));
+async function helperCall(path, body) {
+  let r; try { r = await fetch(helperUrl() + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
+  catch (e) { e.fromHelper = true; throw e; }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) { const e = new Error(j.error_description || j.error || ('Sign-in helper ' + r.status)); e.code = j.error; e.fromHelper = true; throw e; }
+  return j;
+}
+function takeTokens(j) {
+  const scope = j.scope || store.get('rtScope', '');
+  const drive = scope.split(' ').includes(DRIVE_SCOPE);
+  if (j.refresh_token) { store.set('rt', j.refresh_token); store.set('rtScope', scope); }
+  auth = { token: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 - 60000, drive };
+  store.set('auth', auth); store.set('everSigned', true); store.set('scopes', SCOPE);
+  return auth.token;
+}
+// A new 1-hour pass without any Google window. Returns null if that isn't possible right now.
+let silentBusy = null;
+async function silentToken() {
+  if (tokenValid()) return auth.token;
+  if (!hasRefresh()) return null;
+  if (!silentBusy) silentBusy = helperCall('/refresh', { refresh_token: store.get('rt', '') })
+    .then(takeTokens)
+    .catch(e => { if (e.code === 'invalid_grant') { store.del('rt'); store.del('rtScope'); } return null; })
+    .finally(() => { silentBusy = null; });
+  return silentBusy;
+}
+const signedIn = () => tokenValid() || hasRefresh();
+// Sign in with a Google window, once; the helper keeps you signed in after that.
+async function helperSignIn() {
+  await waitForGIS();
+  return new Promise((res, rej) => {
+    const client = google.accounts.oauth2.initCodeClient({
+      client_id: settings.clientId, scope: SCOPE, ux_mode: 'popup',
+      callback: r => {
+        if (r.error) return rej(new Error('Sign-in failed: ' + (r.error_description || r.error)));
+        helperCall('/exchange', { code: r.code }).then(j => {
+          const t = takeTokens(j);
+          if (!auth.drive) toast('Drive access was not allowed, so watched and saved lists will stay on this device.', 6000);
+          res(t);
+        }, rej);
+      },
+      error_callback: e => rej(new Error(
+        e && e.type === 'popup_closed' ? 'The sign-in window was closed.' :
+        e && e.type === 'popup_failed_to_open' ? 'Your browser blocked the sign-in window. Allow pop-ups for this site.' :
+        'Sign-in was cancelled.'))
+    });
+    // ask for the long-lived pass: Google only hands one out on the consent screen
+    client.requestCode({ prompt: 'consent' });
+  });
+}
+
 async function getToken() {
   if (tokenValid()) return auth.token;
   if (!settings.clientId) throw new Error('Add your Google OAuth Client ID first (Settings).');
+  if (helperUrl() && !helperBroken) {
+    const t = await silentToken(); if (t) return t;
+    try { return await helperSignIn(); } catch (e) {
+      if (!e.fromHelper) throw e; // the person closed the window, etc.
+      // the helper itself failed: use Google's plain 1-hour sign-in for the rest of this visit
+      helperBroken = true;
+      throw new Error('The sign-in helper failed (' + e.message + '). Tap Sync again to sign in the usual way.');
+    }
+  }
   await waitForGIS();
   if (!tokenClient || tokenClientId !== settings.clientId) {
     tokenClient = google.accounts.oauth2.initTokenClient({ client_id: settings.clientId, scope: SCOPE, callback: () => {} });
@@ -140,6 +208,8 @@ function signOut() {
   if (auth.token && window.google && google.accounts && google.accounts.oauth2) {
     try { google.accounts.oauth2.revoke(auth.token, () => {}); } catch {}
   }
+  if (hasRefresh()) helperCall('/revoke', { token: store.get('rt', '') }).catch(() => {});
+  store.del('rt'); store.del('rtScope');
   auth = { token: null, exp: 0 }; store.del('auth'); store.del('everSigned');
   toast('Signed out. Your library stays on this device.');
 }
@@ -152,7 +222,7 @@ function cloudDirty() {
   if (DEMO) return;
   cloudPending = true;
   clearTimeout(cloudTimer);
-  cloudTimer = setTimeout(() => { if (tokenValid() && auth.drive) cloudSync().catch(() => {}); }, 4000);
+  cloudTimer = setTimeout(async () => { if (await silentToken() && auth.drive) cloudSync().catch(() => {}); }, 4000);
 }
 
 async function driveFetch(url, opts = {}) {
@@ -177,7 +247,12 @@ function cloudPayload() {
   const savedMeta = {}, favMeta = {};
   for (const id in st.saved) { const e = lib.episodes[id] || st.savedMeta[id]; if (e) savedMeta[id] = metaOf(e); }
   for (const id in st.fav) { const e = lib.episodes[id] || st.favMeta[id]; if (e) favMeta[id] = metaOf(e); }
-  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, fav: st.fav, unfav: st.unfav, favShows: st.favShows, favMeta, taste: st.taste, audioTwins: st.audioTwins, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, feeds: st.feeds, follows: st.follows, savedMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0, health: { app: appHealth(), car: st.healthCar || null } };
+  // YouTube videos you're partway through, so the car can find their podcast copy and resume there
+  const progressMeta = {};
+  Object.keys(st.progress).filter(id => inProgress(id) && lib.episodes[id] && lib.episodes[id].src !== 'rss')
+    .sort((a, b) => (st.progress[b].at || 0) - (st.progress[a].at || 0)).slice(0, 50)
+    .forEach(id => { progressMeta[id] = metaOf(lib.episodes[id]); });
+  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, fav: st.fav, unfav: st.unfav, favShows: st.favShows, favMeta, taste: st.taste, audioTwins: st.audioTwins, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, feeds: st.feeds, follows: st.follows, savedMeta, progressMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0, health: { app: appHealth(), car: st.healthCar || null } };
 }
 
 // Merge another device's state into ours: for each item, the most recent change wins.
@@ -1733,6 +1808,7 @@ function bindTags() {
 /* ---------- Settings and Shows dialogs ---------- */
 function openSettings() {
   $('#sClientId').value = settings.clientId;
+  $('#sHelper').value = settings.tokenHelper == null ? DEFAULT_HELPER : settings.tokenHelper;
   $('#sPer').value = String(settings.perChannel);
   $('#sInterests').value = settings.interests;
   renderTags();
@@ -1844,6 +1920,9 @@ function bind() {
     const cid = $('#sClientId').value.trim();
     if (cid !== settings.clientId) { auth = { token: null, exp: 0 }; store.del('auth'); store.del('everSigned'); }
     settings.clientId = cid;
+    const hu = $('#sHelper').value.trim();
+    if (hu !== (settings.tokenHelper == null ? DEFAULT_HELPER : settings.tokenHelper)) { store.del('rt'); store.del('rtScope'); if (hu) toast('Tap Sync once to sign in; after that Google won\'t keep asking.', 6000); }
+    if (hu && hu !== 'off' && !/^https:\/\//.test(hu)) toast('The sign-in helper address must start with https://'); else settings.tokenHelper = hu;
     settings.perChannel = Number($('#sPer').value) || 15;
     settings.proxy = $('#sProxy').value.trim();
     settings.theme = $('#sTheme').value; applyTheme();
@@ -2065,7 +2144,7 @@ function bind() {
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { saveProgress(true); if (cloudPending && tokenValid() && auth.drive) cloudSync().catch(() => {}); }
-    else if (tokenValid() && auth.drive && Date.now() - store.get('cloudAt', 0) > 60e3) cloudSync().catch(() => {});
+    else if (signedIn() && Date.now() - store.get('cloudAt', 0) > 60e3) silentToken().then(t => { if (t && auth.drive) return cloudSync(); }).catch(() => {});
   });
   window.addEventListener('pagehide', () => saveProgress(true));
 }
@@ -2105,9 +2184,12 @@ fillChannelFilter();
 render();
 renderRecs();
 idleStatus();
-if (!DEMO && settings.clientId && tokenValid()) {
+if (!DEMO && settings.clientId && signedIn()) {
   // new podcast matches go up to the car right away, even without a full sync
-  if (Date.now() - lib.lastSync > 30 * 60e3) sync(); else cloudSync().then(() => findAudioTwins()).then(() => cloudSync()).catch(() => {});
+  silentToken().then(t => {
+    if (!t) return;
+    if (Date.now() - lib.lastSync > 30 * 60e3) sync(); else cloudSync().then(() => findAudioTwins()).then(() => cloudSync()).catch(() => {});
+  });
 } else if (!DEMO && settings.clientId && lib.lastSync && store.get('scopes', '') !== SCOPE) {
   setTimeout(() => toast('New: watched and saved lists can now sync across devices. Tap Sync and allow Google Drive access.', 8000), 800);
 }
