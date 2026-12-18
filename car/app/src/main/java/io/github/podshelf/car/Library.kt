@@ -30,6 +30,8 @@ class Library private constructor(private val ctx: Context) {
     @Volatile var status = "Not synced yet"; private set
     /** Why the car isn't up to date, shown at the top of Up Next in the car. Null when all is well. */
     @Volatile var syncProblem: String? = null; private set
+    /** True while a sync is running, so the car can say "Checking for new episodes" instead of looking stale. */
+    @Volatile var syncingNow = false; private set
     var onChanged: (() -> Unit)? = null
 
     init { loadCache() }
@@ -138,8 +140,8 @@ class Library private constructor(private val ctx: Context) {
         for (id in obj("fav").keys()) if (id !in have) favMetaEpisode(id)?.let { if (isFav(id)) starred.add(it) }
         // newest unplayed from favorite shows (podcast feeds, or the audio version of a favorite YouTube show)
         val favUrls = favShowUrls()
-        val fromShows = all().filter { it.feedUrl in favUrls && !isWatched(it.id) }.sortedByDescending { it.at }.take(60)
-        return (starred + fromShows).distinctBy { it.id }.sortedByDescending { it.at }.take(100)
+        val fromShows = all().filter { it.feedUrl in favUrls && !isWatched(it.id) }.sortedByDescending { it.at }.take(120)
+        return (starred + fromShows).distinctBy { it.id }.sortedByDescending { it.at }.take(150)
     }
     /** For the Health section on the phone screen. */
     fun healthLines(): List<String> {
@@ -222,6 +224,10 @@ class Library private constructor(private val ctx: Context) {
     // ---------- sync ----------
     /** Pull the shared state and all feeds, push any changes made in the car. Returns false if sign-in is needed. */
     suspend fun refresh(feeds: Boolean = true): Boolean = withContext(Dispatchers.IO) {
+        syncingNow = true; onChanged?.invoke()
+        try { refreshInner(feeds) } finally { syncingNow = false; onChanged?.invoke() }
+    }
+    private suspend fun refreshInner(feeds: Boolean): Boolean {
         val tok = when (val r = Auth.token(ctx)) {
             is Auth.Result.Token -> r.value
             is Auth.Result.NeedsConsent -> { status = "Open the app on your phone and sign in to Google."; null }
@@ -249,8 +255,8 @@ class Library private constructor(private val ctx: Context) {
         }
         if (tok != null && !status.startsWith("Drive") && !status.startsWith("Open Podshelf")) status = "Synced"
         syncProblem = problem
-        saveCache(); onChanged?.invoke()
-        tok != null
+        saveCache()
+        return tok != null
     }
 
     // ---------- health log: what Podshelf's Health tab and the weekly check read ----------

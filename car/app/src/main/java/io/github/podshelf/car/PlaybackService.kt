@@ -111,9 +111,13 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun refreshLists() {
-        for (p in listOf(TAB_UP_NEXT, TAB_PROGRESS, TAB_FAV, TAB_SHOWS)) session.notifyChildrenChanged(p, Int.MAX_VALUE, null)
+        // tell the car the real number of items in each list, so it redraws what's on screen
+        session.notifyChildrenChanged(TAB_UP_NEXT, lib.upNext().size + (if (noticeItem() != null) 1 else 0), null)
+        session.notifyChildrenChanged(TAB_PROGRESS, lib.inProgress().size, null)
+        session.notifyChildrenChanged(TAB_FAV, lib.favorites().size + (if (noticeItem() != null) 1 else 0), null)
+        session.notifyChildrenChanged(TAB_SHOWS, lib.showList().size, null)
         // an open show page updates too, not only the tabs
-        for (s in lib.showList()) session.notifyChildrenChanged(SHOW_PREFIX + s.url, Int.MAX_VALUE, null)
+        for (s in lib.showList()) session.notifyChildrenChanged(SHOW_PREFIX + s.url, s.episodes.size, null)
     }
 
     // ---------- items ----------
@@ -124,10 +128,14 @@ class PlaybackService : MediaLibraryService() {
 
     /** A line at the top of Up Next when the car couldn't update, so it never looks up to date when it isn't. */
     private fun noticeItem(): MediaItem? {
-        val p = lib.syncProblem ?: return null
         val sub = if (lib.lastRefresh > 0) "Last updated ${ago(lib.lastRefresh)}" else "Nothing loaded yet"
+        val title = when {
+            lib.syncingNow -> "↻ Checking for new episodes…"
+            lib.syncProblem != null -> "⚠ Not updating: ${lib.syncProblem}"
+            else -> return null
+        }
         return MediaItem.Builder().setMediaId(NOTICE)
-            .setMediaMetadata(MediaMetadata.Builder().setTitle("⚠ Not updating: $p").setSubtitle(sub)
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setSubtitle(sub)
                 .setIsBrowsable(true).setIsPlayable(false).setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED).build()).build()
     }
 
@@ -224,7 +232,7 @@ class PlaybackService : MediaLibraryService() {
                 parentId == ROOT -> listOf(folder(TAB_UP_NEXT, "Up Next"), folder(TAB_PROGRESS, "In Progress"), folder(TAB_FAV, "Favorites"), folder(TAB_SHOWS, "Shows", STYLE_GRID))
                 parentId == TAB_SHOWS -> lib.showList().map { showItem(it) }
                 parentId == NOTICE -> emptyList()
-                parentId == TAB_UP_NEXT -> listOfNotNull(noticeItem()) + listFor(parentId).map { epItem(parentId, it) }
+                parentId == TAB_UP_NEXT || parentId == TAB_FAV -> listOfNotNull(noticeItem()) + listFor(parentId).map { epItem(parentId, it) }
                 else -> listFor(parentId).map { epItem(parentId, it) }
             }
             return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
