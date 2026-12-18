@@ -116,11 +116,13 @@ function waitForGIS() {
 // Jason's helper; Settings can point somewhere else (or set it to "off" to use Google's 1-hour sign-in only)
 const DEFAULT_HELPER = 'https://podshelf-signin.jasonmichaelbell78.workers.dev';
 const helperUrl = () => { const v = (settings.tokenHelper == null ? DEFAULT_HELPER : settings.tokenHelper).trim(); return v === 'off' ? '' : v.replace(/\/+$/, ''); };
+let helperBroken = false;
 const hasRefresh = () => !!(helperUrl() && store.get('rt', ''));
 async function helperCall(path, body) {
-  const r = await fetch(helperUrl() + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  let r; try { r = await fetch(helperUrl() + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
+  catch (e) { e.fromHelper = true; throw e; }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.error) { const e = new Error(j.error_description || j.error || ('Sign-in helper ' + r.status)); e.code = j.error; throw e; }
+  if (!r.ok || j.error) { const e = new Error(j.error_description || j.error || ('Sign-in helper ' + r.status)); e.code = j.error; e.fromHelper = true; throw e; }
   return j;
 }
 function takeTokens(j) {
@@ -170,7 +172,15 @@ async function helperSignIn() {
 async function getToken() {
   if (tokenValid()) return auth.token;
   if (!settings.clientId) throw new Error('Add your Google OAuth Client ID first (Settings).');
-  if (helperUrl()) { const t = await silentToken(); if (t) return t; return helperSignIn(); }
+  if (helperUrl() && !helperBroken) {
+    const t = await silentToken(); if (t) return t;
+    try { return await helperSignIn(); } catch (e) {
+      if (!e.fromHelper) throw e; // the person closed the window, etc.
+      // the helper itself failed: use Google's plain 1-hour sign-in for the rest of this visit
+      helperBroken = true;
+      throw new Error('The sign-in helper failed (' + e.message + '). Tap Sync again to sign in the usual way.');
+    }
+  }
   await waitForGIS();
   if (!tokenClient || tokenClientId !== settings.clientId) {
     tokenClient = google.accounts.oauth2.initTokenClient({ client_id: settings.clientId, scope: SCOPE, callback: () => {} });
