@@ -28,6 +28,8 @@ class Library private constructor(private val ctx: Context) {
     @Volatile var shows: List<Show> = emptyList(); private set
     @Volatile var lastRefresh = 0L; private set
     @Volatile var status = "Not synced yet"; private set
+    /** Why the car isn't up to date, shown at the top of Up Next in the car. Null when all is well. */
+    @Volatile var syncProblem: String? = null; private set
     var onChanged: (() -> Unit)? = null
 
     init { loadCache() }
@@ -54,9 +56,30 @@ class Library private constructor(private val ctx: Context) {
     private fun ytAlias(): Map<String, String> {
         val key = Pair(state, shows)
         aliasCache?.let { if (it.first == key) return it.second }
+        val out = aliasFrom(obj("fav").keys().asSequence().toList(), obj("favMeta"))
+        aliasCache = key to out
+        return out
+    }
+
+    /**
+     * YouTube videos you started in the web app -> the same episode in that show's podcast feed
+     * (audio episode id -> YouTube id), so In Progress in the car shows them and resumes at your spot.
+     * The web app sends their details as "progressMeta".
+     */
+    @Volatile private var progAliasCache: Pair<Any, Map<String, String>>? = null
+    private fun progAlias(): Map<String, String> {
+        val key = Pair(state, shows)
+        progAliasCache?.let { if (it.first == key) return it.second }
+        val meta = obj("progressMeta"); val prog = obj("progress")
+        val ids = meta.keys().asSequence().filter { (prog.optJSONObject(it)?.optDouble("t", 0.0) ?: 0.0) > 30 }.toList()
+        val out = aliasFrom(ids, meta)
+        progAliasCache = key to out
+        return out
+    }
+
+    private fun aliasFrom(ids: List<String>, meta: JSONObject): Map<String, String> {
         val out = HashMap<String, String>()
-        val meta = obj("favMeta"); val twins = twins()
-        for (id in obj("fav").keys()) {
+        for (id in ids) {
             val m = meta.optJSONObject(id) ?: continue
             if (m.optString("src") == "rss") continue
             val ch = m.optString("ch"); if (ch.isEmpty()) continue
@@ -65,7 +88,6 @@ class Library private constructor(private val ctx: Context) {
             val eps = shows.filter { it.url in urls }.flatMap { it.episodes }
             match(m.optString("title"), m.optLong("at"), m.optInt("dur"), eps)?.let { out[it.id] = id }
         }
-        aliasCache = key to out
         return out
     }
     private fun words(t: String) = t.lowercase().replace(Regex("[^a-z0-9 ]"), " ").split(" ").filter { it.length > 2 }.toSet()
@@ -83,8 +105,15 @@ class Library private constructor(private val ctx: Context) {
         return scored.sortedWith(compareByDescending<Triple<Episode, Double, Double>> { it.second }.thenBy { it.third }).firstOrNull()?.first
     }
     fun progress(id: String): Pair<Long, Long>? { // seconds: position, duration
-        val p = pending.data.optJSONObject("progress")?.optJSONObject(id) ?: obj("progress").optJSONObject(id) ?: return null
+        val p = progressObj(id) ?: return null
         return p.optDouble("t", 0.0).toLong() to p.optDouble("d", 0.0).toLong()
+    }
+    /** Where you stopped: the car's own spot, or the YouTube copy's spot from the web app, whichever is newer. */
+    private fun progressObj(id: String): JSONObject? {
+        pending.data.optJSONObject("progress")?.optJSONObject(id)?.let { return it }
+        val own = obj("progress").optJSONObject(id)
+        val yt = progAlias()[id]?.let { obj("progress").optJSONObject(it) }
+        return listOfNotNull(own, yt).maxByOrNull { it.optLong("at") }
     }
     private fun showOn(url: String): Boolean {
         val prefs = obj("showPrefs")
@@ -101,7 +130,7 @@ class Library private constructor(private val ctx: Context) {
 
     fun upNext() = all().filter { !isWatched(it.id) && (System.currentTimeMillis() - it.at) < 45L * 86400000 }.sortedByDescending { it.at }.take(100)
     fun inProgress() = all().filter { e -> !isWatched(e.id) && (progress(e.id)?.first ?: 0) > 30 }
-        .sortedByDescending { obj("progress").optJSONObject(it.id)?.optLong("at") ?: 0 }.take(50)
+        .sortedByDescending { progressObj(it.id)?.optLong("at") ?: 0 }.take(50)
     fun favorites(): List<Episode> {
         val starred = all().filter { isFav(it.id) }.toMutableList() // includes audio copies of starred YouTube videos
         // starred podcast episodes from shows you don't follow (saved with their details)
@@ -195,29 +224,33 @@ class Library private constructor(private val ctx: Context) {
     suspend fun refresh(feeds: Boolean = true): Boolean = withContext(Dispatchers.IO) {
         val tok = when (val r = Auth.token(ctx)) {
             is Auth.Result.Token -> r.value
-            is Auth.Result.NeedsConsent -> { status = "Open the app on your phone and sign in to Google."; return@withContext false }
+            is Auth.Result.NeedsConsent -> { status = "Open the app on your phone and sign in to Google."; null }
             is Auth.Result.Failed -> { status = "Sign-in problem: ${r.message}"; null }
         }
+        var problem: String? = if (tok == null) "Google sign-in needed: open Podshelf Car on your phone" else null
         if (tok != null) {
             try {
                 val p = pending.take()
                 if (p.length() > 0) {
                     try { Drive.update(tok) { Pending.applyTo(it, p) } } catch (e: Exception) { pending.restore(p); throw e }
                 }
-                Drive.read(tok)?.let { state = it } ?: run { status = "Open Podshelf on the web once so it can create your sync file." }
-            } catch (e: Exception) { status = "Drive: ${e.message}"; logError("drive", e.message ?: "Drive error") }
+                Drive.read(tok)?.let { state = it } ?: run { status = "Open Podshelf on the web once so it can create your sync file."; problem = "No sync file yet: open Podshelf on the web once" }
+            } catch (e: Exception) { status = "Drive: ${e.message}"; problem = "Couldn't reach Google Drive (${(e.message ?: "error").take(40)})"; logError("drive", e.message ?: "Drive error") }
         }
         lastStateRead = System.currentTimeMillis()
         // also fetch feeds when the shared state names a feed the car doesn't have yet
         val have = shows.map { it.url }.toSet()
         val wanted = (state.optJSONObject("feeds")?.keys()?.asSequence()?.toList() ?: emptyList()) + twins().keys
         if (feeds || wanted.any { it !in have }) {
-            fetchFeeds(); lastRefresh = System.currentTimeMillis()
+            val loaded = fetchFeeds()
+            if (loaded) lastRefresh = System.currentTimeMillis()
+            else if (problem == null) problem = "Couldn't load any podcast feeds (no internet?)"
             if (tok != null) try { writeHealth(tok) } catch (_: Exception) {}
         }
         if (tok != null && !status.startsWith("Drive") && !status.startsWith("Open Podshelf")) status = "Synced"
+        syncProblem = problem
         saveCache(); onChanged?.invoke()
-        true
+        tok != null
     }
 
     // ---------- health log: what Podshelf's Health tab and the weekly check read ----------
@@ -247,9 +280,9 @@ class Library private constructor(private val ctx: Context) {
     @Volatile var lastStateRead = 0L; private set
     private val syncing = java.util.concurrent.atomic.AtomicBoolean(false)
     /** Sync on its own: favorites and played status at most once a minute, new episodes every 15 minutes. */
-    suspend fun autoSync(force: Boolean = false) {
+    suspend fun autoSync(force: Boolean = false, feedAgeMs: Long = 15 * 60000L) {
         val now = System.currentTimeMillis()
-        val needFeeds = force || now - lastRefresh > 15 * 60000
+        val needFeeds = force || now - lastRefresh > feedAgeMs
         if (!needFeeds && now - lastStateRead < 60000) return
         if (!syncing.compareAndSet(false, true)) return
         try { refresh(feeds = needFeeds) } catch (e: Exception) { logError("sync", e.message ?: e.javaClass.simpleName) } finally { syncing.set(false) }
@@ -263,7 +296,8 @@ class Library private constructor(private val ctx: Context) {
         try { Drive.update(tok) { Pending.applyTo(it, p) }; Drive.read(tok)?.let { state = it }; saveCache() } catch (_: Exception) { pending.restore(p) }
     }
 
-    private suspend fun fetchFeeds() = coroutineScope {
+    /** Returns false when there were feeds to load and none of them loaded (usually no internet). */
+    private suspend fun fetchFeeds(): Boolean = coroutineScope {
         val urls = LinkedHashSet<String>()
         state.optJSONObject("feeds")?.let { f -> for (u in f.keys()) if (f.optJSONObject(u)?.optBoolean("on") == true) urls.add(u) }
         urls.addAll(twins().keys)
@@ -278,6 +312,7 @@ class Library private constructor(private val ctx: Context) {
             val yt = twinFor[s.url]; val nice = yt?.let { state.optJSONObject("audioTwins")?.optJSONObject(it)?.optString("title") }
             if (!nice.isNullOrEmpty()) s.copy(title = nice, episodes = s.episodes.map { it.copy(showTitle = nice) }) else s
         }
+        urls.isEmpty() || failed.size < urls.size
     }
 
     // ---------- cache (so the car has something to show instantly, even offline) ----------

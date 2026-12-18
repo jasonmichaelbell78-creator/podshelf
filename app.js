@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 60; // bumped on every release; must match version.json
+const APP_VERSION = 61; // bumped on every release; must match version.json
 // ---------- Health: remember the last few things that went wrong, for Settings > Health ----------
 const healthErrors = (() => { try { return JSON.parse(localStorage.getItem('healthErrors') || '[]'); } catch { return []; } })();
 function logHealthError(where, msg) {
@@ -177,7 +177,12 @@ function cloudPayload() {
   const savedMeta = {}, favMeta = {};
   for (const id in st.saved) { const e = lib.episodes[id] || st.savedMeta[id]; if (e) savedMeta[id] = metaOf(e); }
   for (const id in st.fav) { const e = lib.episodes[id] || st.favMeta[id]; if (e) favMeta[id] = metaOf(e); }
-  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, fav: st.fav, unfav: st.unfav, favShows: st.favShows, favMeta, taste: st.taste, audioTwins: st.audioTwins, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, feeds: st.feeds, follows: st.follows, savedMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0, health: { app: appHealth(), car: st.healthCar || null } };
+  // YouTube videos you're partway through, so the car can find their podcast copy and resume there
+  const progressMeta = {};
+  Object.keys(st.progress).filter(id => inProgress(id) && lib.episodes[id] && lib.episodes[id].src !== 'rss')
+    .sort((a, b) => (st.progress[b].at || 0) - (st.progress[a].at || 0)).slice(0, 50)
+    .forEach(id => { progressMeta[id] = metaOf(lib.episodes[id]); });
+  return { v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, fav: st.fav, unfav: st.unfav, favShows: st.favShows, favMeta, taste: st.taste, audioTwins: st.audioTwins, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, feeds: st.feeds, follows: st.follows, savedMeta, progressMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0, health: { app: appHealth(), car: st.healthCar || null } };
 }
 
 // Merge another device's state into ours: for each item, the most recent change wins.
