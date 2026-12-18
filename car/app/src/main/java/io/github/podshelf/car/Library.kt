@@ -285,6 +285,8 @@ class Library private constructor(private val ctx: Context) {
 
     @Volatile var lastStateRead = 0L; private set
     private val syncing = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** A sync is running right now (started by the car, the phone screen or the timer). */
+    fun isSyncing() = syncing.get() || syncingNow
     /** Sync on its own: favorites and played status at most once a minute, new episodes every 15 minutes. */
     suspend fun autoSync(force: Boolean = false, feedAgeMs: Long = 15 * 60000L) {
         val now = System.currentTimeMillis()

@@ -24,7 +24,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The part Android Auto talks to: the tabs, the lists, and the player. */
 class PlaybackService : MediaLibraryService() {
@@ -227,7 +229,20 @@ class PlaybackService : MediaLibraryService() {
             Futures.immediateFuture(LibraryResult.ofItem(folder(ROOT, "Podshelf"), params)).also { autoSync(feedAgeMs = 2 * 60000L) } // car connected or app opened: check for new episodes now
 
         override fun onGetChildren(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-            if (parentId == TAB_UP_NEXT || parentId == TAB_FAV || parentId == TAB_PROGRESS) autoSync() // at most once a minute
+            if (parentId == TAB_UP_NEXT || parentId == TAB_FAV || parentId == TAB_PROGRESS) {
+                // Sync first (at most once a minute; new episodes every 15), and wait up to 10 seconds for it,
+                // so the car draws the fresh list instead of the saved copy. If it takes longer, the saved copy
+                // shows with "Checking for new episodes…" on top, and the list redraws when the sync finishes.
+                return scope.future {
+                    val job = scope.launch { lib.autoSync(); refreshLists() }
+                    withTimeoutOrNull(10_000L) { job.join(); while (lib.isSyncing()) delay(250) }
+                    LibraryResult.ofItemList(ImmutableList.copyOf(childrenOf(parentId)), params)
+                }
+            }
+            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(childrenOf(parentId)), params))
+        }
+
+        private fun childrenOf(parentId: String): List<MediaItem> {
             val items: List<MediaItem> = when {
                 parentId == ROOT -> listOf(folder(TAB_UP_NEXT, "Up Next"), folder(TAB_PROGRESS, "In Progress"), folder(TAB_FAV, "Favorites"), folder(TAB_SHOWS, "Shows", STYLE_GRID))
                 parentId == TAB_SHOWS -> lib.showList().map { showItem(it) }
@@ -235,7 +250,7 @@ class PlaybackService : MediaLibraryService() {
                 parentId == TAB_UP_NEXT || parentId == TAB_FAV -> listOfNotNull(noticeItem()) + listFor(parentId).map { epItem(parentId, it) }
                 else -> listFor(parentId).map { epItem(parentId, it) }
             }
-            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+            return items
         }
 
         override fun onGetItem(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, mediaId: String): ListenableFuture<LibraryResult<MediaItem>> {
