@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 63; // bumped on every release; must match version.json
+const APP_VERSION = 64; // bumped on every release; must match version.json
 // ---------- Health: remember the last few things that went wrong, for Settings > Health ----------
 const healthErrors = (() => { try { return JSON.parse(localStorage.getItem('healthErrors') || '[]'); } catch { return []; } })();
 function logHealthError(where, msg) {
@@ -756,7 +756,10 @@ const KNOWN_EXTRA = [["bulwark", "https://audioboom.com/channels/5149464.rss", "
 // Checked in the Dec 17 show audit: these YouTube channels have no podcast of their own (the automatic
 // name match picked an unrelated or dead feed), so they never get car audio. Names as normName gives them.
 const BLOCKED_TWINS = new Set(['startalkplus', 'edgeworksentertainment', 'tinahuang', 'sarthe', 'variety', 'hasanabi', 'bennyblanco',
-  'pcbuilder', 'sabrinaramonov', 'sciencetime', 'selenagomez', 'historyofuniverse']);
+  'pcbuilder', 'sabrinaramonov', 'sciencetime', 'selenagomez', 'historyofuniverse',
+  'politico', 'vicenews']); // Dec 27 health report: feeds that ended in 2015 and 2023
+// A feed with nothing new in 6 months isn't used as a show's audio version (0 = no dates to judge by).
+const deadFeed = (newest, now = Date.now()) => newest > 0 && now - newest > 180 * 864e5;
 async function findAudioTwins() {
   if (DEMO) return;
   const now = Date.now();
@@ -813,6 +816,7 @@ async function findAudioTwins() {
       try { f = await verifyFeed(hit.url); } catch (e) { blocked = /blocks web apps/.test(e.message || ''); }
       // A host that blocks web apps still works in the car (a phone app isn't blocked), so trust an exact name match.
       if (!f && !(blocked && exact)) { lib.twinMiss[c.id] = now; return; }
+      if (deadFeed(f ? Math.max(...f.items.map(i => i.at)) : hit.at)) { lib.twinMiss[c.id] = now; return; }
       st.audioTwins[c.id] = { url: hit.url, title: c.title, feedTitle: f ? f.title : hit.title, on: true, at: now };
     } catch { /* try again next time */ }
   });
@@ -1507,7 +1511,7 @@ async function searchPodcasts(term) {
   const r = await fetch(`https://itunes.apple.com/search?media=podcast&entity=podcast&limit=12&term=${encodeURIComponent(term)}`);
   if (!r.ok) throw new Error('Podcast search is not responding. Try again in a minute.');
   const j = await r.json();
-  return (j.results || []).filter(x => x.feedUrl).map(x => ({ url: x.feedUrl, title: x.collectionName, author: x.artistName, img: x.artworkUrl100 || x.artworkUrl60 || '' }));
+  return (j.results || []).filter(x => x.feedUrl).map(x => ({ url: x.feedUrl, title: x.collectionName, author: x.artistName, img: x.artworkUrl100 || x.artworkUrl60 || '', at: Date.parse(x.releaseDate) || 0 }));
 }
 async function appleLinkToFeed(link) {
   const m = /id(\d{5,})/.exec(link); if (!m) return null;
