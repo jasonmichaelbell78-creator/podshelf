@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 62; // bumped on every release; must match version.json
+const APP_VERSION = 63; // bumped on every release; must match version.json
 // ---------- Health: remember the last few things that went wrong, for Settings > Health ----------
 const healthErrors = (() => { try { return JSON.parse(localStorage.getItem('healthErrors') || '[]'); } catch { return []; } })();
 function logHealthError(where, msg) {
@@ -1565,6 +1565,7 @@ async function loadRecs(force) {
     recs = { items: [], at: Date.now(), queries: queries.map(q => ({ ...q, token: '' })) };
     recsAuto = 0;
     for (const qq of recs.queries) await fetchRecPage(qq);
+    recs.items = mixRecs(recs.items); recs.mixed = true;
     store.set('recs', recs); saveLib();
     renderRecs();
   } catch (e) {
@@ -1600,8 +1601,10 @@ async function loadMoreRecs() {
     if (fresh.length) recs.queries.push({ q: fresh[0], why: `Your topic: ${fresh[0]}`, token: '' });
     const todo = recs.queries.filter(q => !q.done).slice(-2);
     if (!todo.length) { recs.end = true; renderRecs(); return; }
-    let added = 0;
+    let added = 0; const had = recs.items.length;
     for (const qq of todo) added += await fetchRecPage(qq);
+    // Mix only the new ones, so what's already on screen keeps its place.
+    const old = recs.items.slice(0, had); recs.items = old.concat(mixRecs(recs.items.slice(had), old[had - 1]));
     if (!added && recs.queries.every(q => q.done)) recs.end = true;
     store.set('recs', recs); renderRecs();
   } catch (e) { toast(e.message || String(e), 6000); renderRecs(); }
@@ -1618,25 +1621,38 @@ function watchRecsBottom() {
   recsObserver.observe(el);
 }
 function decodeHtml(s) { const t = document.createElement('textarea'); t.innerHTML = s || ''; return t.value; }
+// One mixed list: takes from every search in turn (evenly, best results first), avoiding the same topic or channel twice in a row.
+function mixRecs(items, last) {
+  const groups = new Map();
+  for (const r of items) { if (!groups.has(r.why)) groups.set(r.why, []); groups.get(r.why).push(r); }
+  const left = [...groups.values()].map(list => ({ list, i: 0 })), out = [];
+  while (out.length < items.length) {
+    let best = null, cost = Infinity;
+    for (const g of left) {
+      const r = g.list[g.i]; if (!r) continue;
+      const c = (g.i + 0.5) / g.list.length + (last && last.why === r.why ? 4 : 0) + (last && last.ch === r.ch ? 2 : 0);
+      if (c < cost) { cost = c; best = g; }
+    }
+    last = best.list[best.i++]; out.push(last);
+  }
+  return out;
+}
 function renderRecs(note) {
   const box = $('#recsList');
+  if (!recs.mixed && recs.items.length) { recs.items = mixRecs(recs.items); recs.mixed = true; if (!DEMO) store.set('recs', recs); } // lists saved before v63
   const items = recs.items.filter(r => !st.hiddenRec[r.ch]);
   if (!items.length) {
     box.innerHTML = `<p class="muted">${esc(note || (settings.clientId || DEMO ? 'Tap Refresh to load suggestions. Each refresh uses a few hundred of your 10,000 daily API units.' : 'Finish setup first.'))}</p>`;
     return;
   }
-  const groups = {};
-  for (const r of items) (groups[r.why] = groups[r.why] || []).push(r);
-  box.innerHTML = Object.entries(groups).map(([why, list]) => `
-    <section class="rec-group"><h3>${esc(why)}</h3>
-    ${list.map(r => `<div class="rec" data-id="${esc(r.id)}" data-ch="${esc(r.ch)}">
+  box.innerHTML = items.map(r => `<div class="rec" data-id="${esc(r.id)}" data-ch="${esc(r.ch)}">
       <button class="thumb" data-act="rplay" aria-label="Play ${esc(r.title)}"><img loading="lazy" src="${thumbUrl(r.id)}" alt="" onerror="this.classList.add('broken')"></button>
       <div>
         <button class="rec-title" data-act="rplay">${esc(r.title)}</button>
         <div class="rec-sub">${esc(r.chTitle)}${r.at ? ' · ' + esc(ago(r.at)) : ''}</div>
+        ${r.why ? `<div class="rec-why" title="${esc(r.why)}">${esc(r.why)}</div>` : ''}
         <div class="rec-links"><a href="https://www.youtube.com/channel/${encodeURIComponent(r.ch)}" target="_blank" rel="noopener">Channel ↗</a><button data-act="rhide">Not for me</button></div>
-      </div></div>`).join('')}
-    </section>`).join('') + (recs.at ? `<p class="muted">${items.length} suggestions · updated ${esc(ago(recs.at))}</p>` : '') +
+      </div></div>`).join('') + (recs.at ? `<p class="muted">${items.length} suggestions · updated ${esc(ago(recs.at))}</p>` : '') +
     (recs.end ? '<p class="muted">That\'s everything for these topics. Add more topics in Settings, or tap Refresh.</p>'
       : `<div id="recsMore" class="recs-more"><button id="recsMoreBtn" type="button" class="btn small">More suggestions</button></div>`);
   const mb = $('#recsMoreBtn'); if (mb) mb.addEventListener('click', loadMoreRecs);
