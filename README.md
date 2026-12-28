@@ -79,6 +79,7 @@ New origins can take a few minutes to start working.
 Open **Shows → Add a podcast**. Type a show's name and tap Find, or paste a feed link or an Apple Podcasts link. You can also import an OPML list exported from another podcast app.
 - Every feed is checked before it's added. If it doesn't load, you'll see why and nothing is added.
 - If the same episode is also on your YouTube list, only the YouTube video shows.
+- A YouTube show's own podcast (the one Podshelf matched for the car) joins its list on its own: episodes that are only a podcast show there with an Audio tag.
 - Audio-only shows play as audio, with speed control and lock-screen controls.
 - A few hosts (Spotify-hosted shows, Acast, Buzzsprout) block web apps from reading their feeds. Those need a small free "feed helper" (a Cloudflare Worker); paste its link in Settings.
 

@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 64; // bumped on every release; must match version.json
+const APP_VERSION = 65; // bumped on every release; must match version.json
 // ---------- Health: remember the last few things that went wrong, for Settings > Health ----------
 const healthErrors = (() => { try { return JSON.parse(localStorage.getItem('healthErrors') || '[]'); } catch { return []; } })();
 function logHealthError(where, msg) {
@@ -406,6 +406,7 @@ async function sync() {
 
     setStatus('Checking podcast feeds…');
     await refreshFeeds(true);
+    refreshTwinFeeds().catch(() => {}); // no need to wait for these
     markDupes();
     prune();
     lib.lastSync = Date.now();
@@ -619,6 +620,7 @@ function filtered() {
     if (favTab && !starred && !(chOn && (isFavShow(e.ch) || favByTwin.has(e.id)))) return false;
     if (!chOn && !(favTab && starred) && !(ui.show === 'saved' && st.saved[e.id])) return false;
     if (e.live === 'upcoming' || e.dup) return false;
+    if (e.hid && !starred && !st.saved[e.id]) return false; // see hideExtraAudio
     if (ui.channel && e.ch !== ui.channel) return false;
     const isShort = e.src !== 'rss' && e.dur != null && e.dur > 0 && e.dur <= 180 && e.live !== 'live';
     if (ui.kind === 'shorts') { if (!isShort || !chOn) return false; }
@@ -757,7 +759,11 @@ const KNOWN_EXTRA = [["bulwark", "https://audioboom.com/channels/5149464.rss", "
 // name match picked an unrelated or dead feed), so they never get car audio. Names as normName gives them.
 const BLOCKED_TWINS = new Set(['startalkplus', 'edgeworksentertainment', 'tinahuang', 'sarthe', 'variety', 'hasanabi', 'bennyblanco',
   'pcbuilder', 'sabrinaramonov', 'sciencetime', 'selenagomez', 'historyofuniverse',
-  'politico', 'vicenews']); // Dec 27 health report: feeds that ended in 2015 and 2023
+  'politico', 'vicenews', // Dec 27 health report: feeds that ended in 2015 and 2023
+  'vanityfair']); // Dec 28: the name matched a feed of old audiobooks
+// Podcast feeds that stay in the car only: their episodes never join the show's list on the phone or website.
+// Club Shay Shay's feed is mostly Nightcap, about 25 parts a week, with its interviews cut in two (Jason, Dec 28).
+const AUDIO_CAR_ONLY = ["https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/817afed1-6d6f-4567-815b-b06c00f6ca9b/4c89ab15-4df5-4d00-829a-b06c00f6caeb/podcast.rss"];
 // A feed with nothing new in 6 months isn't used as a show's audio version (0 = no dates to judge by).
 const deadFeed = (newest, now = Date.now()) => newest > 0 && now - newest > 180 * 864e5;
 async function findAudioTwins() {
@@ -821,6 +827,7 @@ async function findAudioTwins() {
     } catch { /* try again next time */ }
   });
   saveLib(); saveState();
+  refreshTwinFeeds().catch(() => {}); // new matches join their show's list
 }
 
 /* ---------- Discover: a Shorts feed that learns from how you watch ---------- */
@@ -1390,7 +1397,7 @@ function storeFeed(url, f) {
   const ch = lib.channels[feedChId(url)]; if (!ch) return;
   ch.title = f.title; ch.thumb = f.image; ch.error = ''; ch.lastFetch = Date.now();
   if (st.feeds[url] && st.feeds[url].title !== f.title) st.feeds[url].title = f.title;
-  for (const e of f.items) { const ex = lib.episodes[e.id]; lib.episodes[e.id] = ex ? { ...ex, ...e, dup: ex.dup } : e; }
+  for (const e of f.items) { const ex = lib.episodes[e.id]; lib.episodes[e.id] = ex ? { ...e, dup: ex.dup } : e; }
 }
 async function refreshFeed(url) {
   ensureFeedChannels();
@@ -1399,7 +1406,7 @@ async function refreshFeed(url) {
     const f = parseFeed(await fetchText(url), url);
     ch.title = f.title; ch.thumb = f.image; ch.error = ''; ch.lastFetch = Date.now();
     if (st.feeds[url] && st.feeds[url].title !== f.title) st.feeds[url].title = f.title;
-    for (const e of f.items) { const ex = lib.episodes[e.id]; lib.episodes[e.id] = ex ? { ...ex, ...e, dup: ex.dup } : e; }
+    for (const e of f.items) { const ex = lib.episodes[e.id]; lib.episodes[e.id] = ex ? { ...e, dup: ex.dup } : e; }
   } catch (e) {
     ch.error = e.message || String(e); ch.lastFetch = Date.now();
   }
@@ -1419,6 +1426,57 @@ async function refreshFeeds(force) {
     if (bad.length) toast(`${bad.length} feed${bad.length > 1 ? 's' : ''} couldn't load. See Shows for details.`, 5000);
   } finally { feedsBusy = false; if (!syncing) idleStatus(); }
 }
+/* ---------- One list per show: the podcast episodes of your YouTube shows (v65) ---------- */
+// The podcast version of a YouTube show (st.audioTwins, also what plays in the car) joins that show's own list. An
+// episode that's also a video shows once, as the video (markDupes); one that's only a podcast shows with an Audio tag.
+// The feeds to read for this: feed address -> the YouTube shows it belongs to. Feeds you follow yourself come in anyway.
+function twinFeeds() {
+  const out = {};
+  for (const [k, t] of Object.entries(st.audioTwins || {})) {
+    if (!t || !t.on || !/^https?:/.test(t.url || '') || AUDIO_CAR_ONLY.includes(t.url) || (st.feeds[t.url] && st.feeds[t.url].on)) continue;
+    const c = lib.channels[k.split('~')[0]];
+    if (c && c.subscribed !== false && c.included !== false && !BLOCKED_TWINS.has(normName(c.title))) (out[t.url] = out[t.url] || []).push(c.id);
+  }
+  return out;
+}
+let twinFeedsBusy = false;
+async function refreshTwinFeeds() {
+  if (DEMO || twinFeedsBusy) return;
+  const tw = twinFeeds(), seen = lib.twinFeeds = lib.twinFeeds || {}, now = Date.now();
+  // a match that was switched off, or a show you left, takes its audio episodes with it
+  let gone = 0;
+  for (const [id, e] of Object.entries(lib.episodes)) if (e.twin && !tw[e.twin] && !st.saved[id] && !st.fav[id]) { delete lib.episodes[id]; gone++; }
+  for (const u of Object.keys(seen)) if (!tw[u]) delete seen[u];
+  const urls = Object.keys(tw).filter(u => now - ((seen[u] || {}).at || 0) > 60 * 60e3);
+  if (!urls.length && !gone) return;
+  twinFeedsBusy = true;
+  try {
+    await pool(urls, 4, async u => {
+      try {
+        const f = parseFeed(await fetchText(u), u);
+        // about 6 weeks is plenty here, and this device's storage is small
+        for (const e of f.items.filter(e => now - e.at < 45 * 864e5).slice(0, 60)) lib.episodes[e.id] = { ...e, ch: tw[u][0], twin: u, desc: e.desc.slice(0, 120), img: e.img || f.image };
+        seen[u] = { at: now };
+      } catch (e) { seen[u] = { at: now, error: e.message || String(e) }; } // many podcast hosts block web apps; the Android app isn't blocked
+    });
+    markDupes(); prune(); saveLib(); fillChannelFilter(); render();
+  } finally { twinFeedsBusy = false; }
+}
+// Podcast episodes that would only clutter a show's list: ones older than the videos this device has read (their video may
+// simply not be loaded), and the shorter cuts of an episode whose "Full Episode" is there too (Chuck ToddCast posts three).
+const PART_CUT = /^(chuck.?s commentary|interview only)\b/i;
+function hideExtraAudio() {
+  const at = {}, fulls = {};
+  for (const e of Object.values(lib.episodes)) {
+    if (e.src !== 'rss') { if (!st.saved[e.id] && !st.fav[e.id]) (at[e.ch] = at[e.ch] || []).push(e.at); }
+    else if (e.twin && /^full episode\b/i.test(e.title)) (fulls[e.twin] = fulls[e.twin] || []).push(e.at);
+  }
+  const from = {};
+  for (const [ch, ts] of Object.entries(at)) from[ch] = ts.length >= settings.perChannel ? Math.min(...ts) : 0;
+  for (const e of Object.values(lib.episodes)) if (e.twin)
+    e.hid = !(e.ch in from) || e.at < from[e.ch] || (PART_CUT.test(e.title) && (fulls[e.twin] || []).some(t => Math.abs(t - e.at) < 12 * 3600e3));
+}
+
 function addFeeds(list) { // list of { url, title }
   const now = Date.now(); let n = 0;
   for (const { url, title } of list) {
@@ -1455,6 +1513,18 @@ function sameEpisode(a, b) {
   let n = 0; for (const w of A) if (B.has(w)) n++;
   return (n >= 3 && n / Math.min(A.size, B.size) >= 0.75) || n / (A.size + B.size - n) >= 0.6;
 }
+// Which YouTube shows a feed belongs to, for feeds the app has matched to a show (st.audioTwins): feed id -> { chs, skip }.
+// skip: the show's own name, which says nothing about which episode it is.
+function twinPairs() {
+  const out = {};
+  for (const [k, t] of Object.entries(st.audioTwins || {})) {
+    if (!t || !t.on || !/^https?:/.test(t.url || '')) continue;
+    const p = out[feedChId(t.url)] = out[feedChId(t.url)] || { chs: [], skip: [] }, ch = k.split('~')[0];
+    if (!p.chs.includes(ch)) p.chs.push(ch);
+    for (const w of titleWords(t.title)) if (!p.skip.includes(w)) p.skip.push(w);
+  }
+  return out;
+}
 function markDupes() {
   const yt = Object.values(lib.episodes).filter(e => e.src !== 'rss').sort((a, b) => a.at - b.at);
   const feedEps = Object.values(lib.episodes).filter(e => e.src === 'rss');
@@ -1467,19 +1537,41 @@ function markDupes() {
   // Pass 1: match by title. Also learn which YouTube channel goes with which feed.
   // Lengths must agree when both are known, so a 6-minute clip never stands in for a 50-minute episode.
   const lenOk = (a, b) => !a || !b || Math.abs(a - b) <= Math.max(180, Math.max(a, b) * 0.15);
+  const feedOf = e => e.twin ? feedChId(e.twin) : e.ch, pairs = twinPairs();
   const links = {};
   for (const e of feedEps) {
     const m = inWindow(e.at, win, y => lenOk(e.dur, y.dur) && sameEpisode(e.title, y.title));
     e.dup = m ? m.id : '';
-    if (m) { const k = e.ch + '>' + m.ch; links[k] = (links[k] || 0) + 1; }
+    if (m) { const k = feedOf(e) + '>' + m.ch; links[k] = (links[k] || 0) + 1; }
   }
   const linked = {};
   for (const [k, n] of Object.entries(links)) { const [f, y] = k.split('>'); if (n >= 2 && (!linked[f] || n > linked[f].n)) linked[f] = { y, n }; }
   // Pass 2: for a feed linked to a YouTube channel, a full-length upload within a day of similar length is the same episode,
   // even when the two titles were written differently.
   const used = new Set(feedEps.filter(e => e.dup).map(e => e.dup));
+  // Pass 2a: a feed that's known to be this show's own podcast (v65). Within one show, a looser title is enough (half the
+  // words, 3 or more; or 2 words making up 60%), then the closest length and date. The best match goes first.
+  const paired = (cost, w) => {
+    const c = [];
+    for (const e of feedEps) {
+      const p = pairs[feedOf(e)]; if (e.dup || !p) continue;
+      inWindow(e.at, w, y => { if (!used.has(y.id) && p.chs.includes(y.ch)) { const k = cost(e, y, p); if (k != null) c.push([k, e, y]); } return false; });
+    }
+    c.sort((a, b) => a[0] - b[0] || (a[1].id < b[1].id ? -1 : a[1].id > b[1].id ? 1 : 0) || (a[2].id < b[2].id ? -1 : 1));
+    for (const [, e, y] of c) if (!e.dup && !used.has(y.id)) { e.dup = y.id; used.add(y.id); }
+  };
+  paired((e, y, p) => {
+    if (!e.dur || !y.dur || y.dur <= 180 || y.dur < e.dur * 0.6 || y.dur > e.dur * 1.1 + 120) return null;
+    const A = [...titleWords(e.title)].filter(w => !p.skip.includes(w)), B = new Set([...titleWords(y.title)].filter(w => !p.skip.includes(w)));
+    const n = A.filter(w => B.has(w)).length, share = n / Math.min(A.length, B.size);
+    return (n >= 3 && share >= 0.5) || (n >= 2 && share >= 0.6) ? -share : null;
+  }, 3 * 864e5);
+  paired((e, y) => {
+    const off = Math.abs(y.dur - e.dur), max = Math.max(120, e.dur * 0.08);
+    return e.dur >= 600 && y.dur && off <= max ? off / max + Math.abs(y.at - e.at) / (1.5 * 864e5) : null;
+  }, 1.5 * 864e5);
   for (const e of feedEps) {
-    if (e.dup || !linked[e.ch] || !e.dur || e.dur < 600) continue;
+    if (e.dup || e.twin || pairs[e.ch] || !linked[e.ch] || !e.dur || e.dur < 600) continue;
     const m = inWindow(e.at, 1.5 * 864e5, y => y.ch === linked[e.ch].y && !used.has(y.id) && y.dur && Math.abs(y.dur - e.dur) <= Math.max(120, e.dur * 0.08));
     if (m) { e.dup = m.id; used.add(m.id); }
   }
@@ -1499,10 +1591,16 @@ function markDupes() {
   for (const e of feedEps) {
     if (!e.dup) continue;
     const a = st.watched[e.id], b = st.watched[e.dup];
-    if (a && !b) { st.watched[e.dup] = a; delete st.unwatched[e.dup]; changed = true; }
+    // marked not played on one copy after the other was played: that counts for both too
+    const off = Math.max(st.unwatched[e.id] || 0, st.unwatched[e.dup] || 0);
+    if (!a !== !b && off > (a || b)) { for (const id of [e.id, e.dup]) { st.unwatched[id] = off; delete st.watched[id]; } changed = true; }
+    else if (a && !b) { st.watched[e.dup] = a; delete st.unwatched[e.dup]; changed = true; }
     else if (b && !a) { st.watched[e.id] = b; delete st.unwatched[e.id]; changed = true; }
   }
   if (changed) store.set('state', st);
+  hideExtraAudio();
+  // feeds you follow yourself only: this is what decides a show's "linked" podcast version
+  for (const f of Object.keys(linked)) if (!feedEps.some(e => !e.twin && e.ch === f)) delete linked[f];
   lib.feedLinks = Object.fromEntries(Object.entries(linked).map(([f, v]) => [f, v.y]));
 }
 
@@ -1846,7 +1944,7 @@ function renderShows() {
   buildTypeGuess();
   const q = $('#showsQ').value.trim().toLowerCase();
   const counts = {};
-  for (const e of Object.values(lib.episodes)) counts[e.ch] = (counts[e.ch] || 0) + 1;
+  for (const e of Object.values(lib.episodes)) if (!e.twin || (!e.dup && !e.hid)) counts[e.ch] = (counts[e.ch] || 0) + 1;
   const chans = Object.values(lib.channels).filter(c => c.subscribed !== false && (!q || c.title.toLowerCase().includes(q)))
     .sort((a, b) => a.title.localeCompare(b.title));
   $('#showsList').innerHTML = chans.length ? chans.map(c => `<label class="show-row">
@@ -2205,7 +2303,7 @@ if (!DEMO && settings.clientId && signedIn()) {
 }
 setInterval(idleStatus, 60e3);
 setTimeout(updateHealthDot, 3000); setInterval(updateHealthDot, 10 * 60e3);
-if (!DEMO) refreshFeeds(false).catch(() => {});
+if (!DEMO) refreshFeeds(false).catch(() => {}).then(() => refreshTwinFeeds()).catch(() => {});
 
 /* ---------- Auto-update: check for a new version on open, on return to the app, and every 10 minutes ---------- */
 let swReg = null, updatePending = false;
