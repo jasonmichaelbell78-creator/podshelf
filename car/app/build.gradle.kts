@@ -19,9 +19,11 @@ android {
     signingConfigs {
         create("release") {
             storeFile = file("../podshelf-car.jks")
-            storePassword = "podshelfcar"
+            // the password is no longer written here (2026-12-28): pass it as PODSHELF_CAR_KEY_PASSWORD when building.
+            // This old car app is retired; the native PodShelf app (podshelf-android) replaces it.
+            storePassword = System.getenv("PODSHELF_CAR_KEY_PASSWORD") ?: ""
             keyAlias = "podshelf"
-            keyPassword = "podshelfcar"
+            keyPassword = System.getenv("PODSHELF_CAR_KEY_PASSWORD") ?: ""
         }
     }
 
