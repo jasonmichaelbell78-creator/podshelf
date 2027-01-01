@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 66; // bumped on every release; must match version.json
+const APP_VERSION = 67; // bumped on every release; must match version.json
 // ---------- Health: remember the last few things that went wrong, for Settings > Health ----------
 const healthErrors = (() => { try { return JSON.parse(localStorage.getItem('healthErrors') || '[]'); } catch { return []; } })();
 function logHealthError(where, msg) {
@@ -577,7 +577,7 @@ function prune() {
 }
 
 /* ---------- Episode list ---------- */
-const LEN_MIN = { any: 0, noshorts: 181, '20': 1200, '45': 2700, '90': 5400 };
+const LEN_MIN = { any: 0, noshorts: 181, '10': 600, '20': 1200, '45': 2700, '90': 5400 };
 function inProgress(id) { const p = st.progress[id]; return !!p && p.t > 30 && !isDone(id); }
 // Finished, and not being played again since.
 function isDone(id) { const p = st.progress[id]; return !!st.watched[id] && !(p && p.t > 0 && spotReset(p) >= st.watched[id]); }
@@ -604,7 +604,24 @@ function setShowType(id, type) {
   saveState();
 }
 
-function filtered() {
+/* ---------- Episodes | Clips when one show is picked (same rules as the Android app's Clips) ---------- */
+// Under 10 minutes is a clip. An unknown length or a live stream counts as an episode.
+const CLIP_MAX = 600;
+const isClip = e => e.dur > 0 && e.dur < CLIP_MAX && e.live !== 'live';
+let clipsTab = false; // Episodes opens first; picking another show or list goes back to it
+// Whether the picked show gets the two tabs. Not when everything lands on one side, or when short is what the show normally is:
+// a podcast feed that's mostly clips, or a channel with nothing of 20 minutes or more and few over 10.
+function hasClipTabs() {
+  if (!ui.channel || !['all', 'podcast', 'youtube'].includes(ui.kind)) return false;
+  const all = Object.values(lib.episodes).filter(e => e.ch === ui.channel && !e.dup && !e.hid && e.live !== 'upcoming');
+  const clips = all.filter(isClip).length, eps = all.length - clips;
+  if (!clips || !eps) return false;
+  if ((lib.channels[ui.channel] || {}).kind === 'rss') return eps >= clips;
+  return all.some(e => e.dur >= 1200 || e.live === 'live') || eps * 4 >= all.length;
+}
+
+// [tab]: 'episodes' or 'clips' for one side of a show's list, '' for the whole list.
+function filtered(tab = '') {
   if (ui.kind === 'discover') return discoverFeed();
   // In progress: anything you started (here or in the car) and haven't finished, most recently played first.
   if (ui.kind === 'progress') {
@@ -614,7 +631,8 @@ function filtered() {
       .sort((a, b) => (st.progress[b.id].at || 0) - (st.progress[a.id].at || 0));
   }
   const q = ui.q.trim().toLowerCase();
-  const minLen = LEN_MIN[ui.len] || 0;
+  // the Length filter is for episodes; "Hide Shorts" has nothing to do there, and would hide ones with no length yet
+  const minLen = tab === 'clips' || (tab && ui.len === 'noshorts') ? 0 : LEN_MIN[ui.len] || 0;
   const maxAge = ui.posted === 'all' ? Infinity : Number(ui.posted) * 864e5;
   const now = Date.now();
   // A podcast episode that also exists on YouTube is shown as the video. If the podcast is the favorite
@@ -636,6 +654,7 @@ function filtered() {
     if (e.live === 'upcoming' || e.dup) return false;
     if (e.hid && !starred && !st.saved[e.id]) return false; // see hideExtraAudio
     if (ui.channel && e.ch !== ui.channel) return false;
+    if (tab && isClip(e) !== (tab === 'clips')) return false;
     const isShort = e.src !== 'rss' && e.dur != null && e.dur > 0 && e.dur <= 180 && e.live !== 'live';
     if (ui.kind === 'shorts') { if (!isShort || !chOn) return false; }
     else if (!favTab && ui.kind !== 'all' && chOn && showType(e.ch) !== ui.kind) return false;
@@ -1093,13 +1112,23 @@ function render() {
   const shortsLike = ui.kind === 'shorts' || ui.kind === 'discover';
   $('#toolbar').classList.toggle('disc-mode', ui.kind === 'discover');
   const progTab = ui.kind === 'progress';
-  $('#fLen').closest('label').hidden = shortsLike || ui.kind === 'favorites' || progTab;
+  const tabs = hasClipTabs();
+  $('#fLen').closest('label').hidden = (tabs && clipsTab) || shortsLike || ui.kind === 'favorites' || progTab;
   for (const id of ['#fShow', '#fPosted', '#fSort']) $(id).closest('label').hidden = progTab; // In progress is always most recent first // the Length filter doesn't apply to Shorts
   const hasLib = Object.keys(lib.episodes).length > 0;
   $('#setupCard').hidden = !!settings.clientId || DEMO;
-  const items = filtered();
+  const items = filtered(tabs ? (clipsTab ? 'clips' : 'episodes') : '');
+  $('#clipSeg').hidden = !tabs;
+  if (tabs) {
+    const other = filtered(clipsTab ? 'episodes' : 'clips').length;
+    document.querySelectorAll('#clipSeg button').forEach(b => {
+      const on = (b.dataset.tab === 'clips') === clipsTab;
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+      b.textContent = `${b.dataset.tab === 'clips' ? 'Clips' : 'Episodes'} (${on ? items.length : other})`;
+    });
+  }
   const list = $('#list');
-  $('#count').textContent = hasLib ? `${items.length} episode${items.length === 1 ? '' : 's'}` : '';
+  $('#count').textContent = hasLib ? `${items.length} ${tabs && clipsTab ? 'clip' : 'episode'}${items.length === 1 ? '' : 's'}` : '';
 
   if (!hasLib) {
     list.innerHTML = settings.clientId || DEMO
@@ -2130,10 +2159,15 @@ function bind() {
   });
   $('#kindSeg').addEventListener('click', ev => {
     const b = ev.target.closest('[data-kind]'); if (!b) return;
-    ui.kind = b.dataset.kind; ui.channel = ''; shown = PAGE; saveUi(); fillChannelFilter(); render();
+    ui.kind = b.dataset.kind; ui.channel = ''; clipsTab = false; shown = PAGE; saveUi(); fillChannelFilter(); render();
     if (ui.kind === 'discover') refreshDiscover(false).then(render).catch(() => {});
   });
   $('#fChannel').addEventListener('blur', () => { if ($('#fChannel').dataset.stale) { delete $('#fChannel').dataset.stale; fillChannelFilter(); } });
+  $('#fChannel').addEventListener('change', () => { clipsTab = false; }); // before bindSel's, which draws the list
+  $('#clipSeg').addEventListener('click', ev => {
+    const b = ev.target.closest('button'); if (!b) return;
+    clipsTab = b.dataset.tab === 'clips'; shown = PAGE; render();
+  });
   bindSel('#fShow', 'show'); bindSel('#fChannel', 'channel'); bindSel('#fLen', 'len'); bindSel('#fPosted', 'posted'); bindSel('#fSort', 'sort');
   let qt; $('#q').addEventListener('input', ev => { clearTimeout(qt); qt = setTimeout(() => { ui.q = ev.target.value; shown = PAGE; render(); }, 150); });
 

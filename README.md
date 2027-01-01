@@ -70,7 +70,8 @@ New origins can take a few minutes to start working.
 ## How it works day to day
 
 - **Sync** pulls your current subscription list and each show's newest episodes. Sign-in lasts about an hour; after that, Sync asks Google again (usually one quick tap, no password). If you open the app while still signed in and it's been 30+ minutes, it syncs on its own.
-- **Filters:** Show (all, unwatched, in progress, saved, watched), Creator, Length (hide Shorts, 20/45/90 min +), Posted, and Sort (newest, oldest, by creator with group headers, longest, shortest). Search covers titles, show names and descriptions.
+- **Filters:** Show (all, unwatched, in progress, saved, watched), Creator, Length (hide Shorts, 10/20/45/90 min +), Posted, and Sort (newest, oldest, by creator with group headers, longest, shortest). Search covers titles, show names and descriptions.
+- **Episodes and Clips:** pick one show under Creator and its list splits in two: Episodes, and Clips for anything under 10 minutes. Shows that are normally short keep one list.
 - **Resume:** the player keeps the furthest spot you really played to, on any device, and picks up there next time. Rewinding keeps it, a skip counts after 30 seconds of playing, and "Start over" resets it. Past 95% counts as watched; playing a finished one again keeps its own spot.
 - **For you panel:** suggestions come from YouTube search, built from the shows you actually watch plus any interests you type in Settings. Channels you already follow are left out. "Not for me" hides a channel from suggestions. YouTube does not let outside apps see your real YouTube recommendations, so this is the replacement.
 - **Ads:** embedded videos can still show YouTube ads.
