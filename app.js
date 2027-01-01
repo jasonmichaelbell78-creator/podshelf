@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 65; // bumped on every release; must match version.json
+const APP_VERSION = 66; // bumped on every release; must match version.json
 // ---------- Health: remember the last few things that went wrong, for Settings > Health ----------
 const healthErrors = (() => { try { return JSON.parse(localStorage.getItem('healthErrors') || '[]'); } catch { return []; } })();
 function logHealthError(where, msg) {
@@ -258,6 +258,18 @@ function cloudPayload() {
   return { ...cloudCopy, v: 1, at: Date.now(), watched: st.watched, unwatched: st.unwatched, saved: st.saved, unsaved: st.unsaved, fav: st.fav, unfav: st.unfav, favShows: st.favShows, favMeta, taste: st.taste, audioTwins: st.audioTwins, progress: st.progress, hiddenRec: st.hiddenRec, showPrefs: st.showPrefs, feeds: st.feeds, follows: st.follows, savedMeta, progressMeta, interests: settings.interests, interestsAt: settings.interestsAt || 0, health: { ...(cloudCopy.health || {}), app: appHealth() } };
 }
 
+// Resume spots hold the furthest point you reached, not the last one saved: {t furthest second, d length, at last played,
+// r when it was last started over or finished}. The Android app does the same (its spec/STATE_FORMAT.md has the rules).
+function spotReset(p) { return p.r !== undefined ? p.r : (p.t > 0 ? 0 : p.at || 0); }
+function furthest(a, b) {
+  if (!a) return b;
+  const ra = spotReset(a), rb = spotReset(b);
+  const win = (a.at || 0) < rb ? b : (b.at || 0) < ra ? a : b.t > a.t ? b : a;
+  const out = { ...win, at: Math.max(a.at || 0, b.at || 0) }, reset = Math.max(ra, rb);
+  if (reset) out.r = reset;
+  return out;
+}
+
 // Merge another device's state into ours: for each item, the most recent change wins.
 // Make sure every part of the saved state exists, so data from an older or partial copy can't crash anything.
 function ensureStateShape() {
@@ -277,7 +289,7 @@ function mergeState(c) {
       if (onT > offT) { st[on][id] = onT; delete st[off][id]; } else { st[off][id] = offT; delete st[on][id]; }
     }
   }
-  for (const [id, p] of Object.entries(c.progress || {})) if (!st.progress[id] || later(p.at, st.progress[id].at)) st.progress[id] = p;
+  for (const [id, p] of Object.entries(c.progress || {})) if (p && typeof p === 'object') st.progress[id] = furthest(st.progress[id], p);
   for (const [id, t] of Object.entries(c.hiddenRec || {})) if (!st.hiddenRec[id]) st.hiddenRec[id] = t;
   for (const [id, p] of Object.entries(c.showPrefs || {})) if (!st.showPrefs[id] || later(p.at, st.showPrefs[id].at)) st.showPrefs[id] = p;
   for (const [u, f] of Object.entries(c.feeds || {})) if (!st.feeds[u] || later(f.at, st.feeds[u].at)) st.feeds[u] = f;
@@ -566,7 +578,9 @@ function prune() {
 
 /* ---------- Episode list ---------- */
 const LEN_MIN = { any: 0, noshorts: 181, '20': 1200, '45': 2700, '90': 5400 };
-function inProgress(id) { const p = st.progress[id]; return !!p && p.t > 30 && !st.watched[id]; }
+function inProgress(id) { const p = st.progress[id]; return !!p && p.t > 30 && !isDone(id); }
+// Finished, and not being played again since.
+function isDone(id) { const p = st.progress[id]; return !!st.watched[id] && !(p && p.t > 0 && spotReset(p) >= st.watched[id]); }
 
 /* ---------- Podcast vs. YouTube show labels ---------- */
 // Each show is a "podcast" or a "youtube" show. You set it in Shows (synced); until then the app makes a guess.
@@ -1187,10 +1201,11 @@ function toggleSaved(id) {
   else { st.saved[id] = now; delete st.unsaved[id]; }
   saveState();
 }
+function startOver(id) { const now = Date.now(); st.progress[id] = { t: 0, d: (st.progress[id] || {}).d || 0, at: now, r: now }; }
 function setWatched(id, on) {
   const now = Date.now();
   if (on) { st.watched[id] = now; delete st.unwatched[id]; }
-  else { delete st.watched[id]; st.unwatched[id] = now; if (st.progress[id]) st.progress[id] = { t: 0, d: st.progress[id].d, at: now }; }
+  else { delete st.watched[id]; st.unwatched[id] = now; if (st.progress[id]) startOver(id); }
   saveState();
 }
 
@@ -1219,7 +1234,7 @@ function updatePlayerButtons() {
 }
 function startPos(e) {
   const p = st.progress[e.id];
-  return p && p.t > 30 && !st.watched[e.id] && (!p.d || p.t < p.d - 10) ? Math.floor(p.t) : 0;
+  return p && p.t > 30 && !isDone(e.id) && (!p.d || p.t < p.d - 10) ? Math.floor(p.t) : 0;
 }
 async function play(id) {
   const e = episodeById(id); if (!e) return;
@@ -1237,6 +1252,7 @@ async function play(id) {
   setView('episodes');
   window.scrollTo({ top: 0, behavior: 'smooth' });
   const start = startPos(e);
+  spotWatch.movedTo(e.id, start); noteSpot();
   if (e.src === 'rss') {
     mode = 'rss'; $('#playerWrap').dataset.mode = 'rss';
     try { player && player.pauseVideo && player.pauseVideo(); } catch {}
@@ -1273,8 +1289,9 @@ async function play(id) {
 }
 function onPlayerState(ev) {
   if (ev.data === YT.PlayerState.PLAYING) {
+    catchUp();
     try { if (player.getPlaybackRate() !== rate) player.setPlaybackRate(rate); } catch {}
-    clearInterval(tick); tick = setInterval(() => saveProgress(false), 10000);
+    clearInterval(tick); tick = setInterval(() => saveProgress(false), 5000);
   } else {
     clearInterval(tick); saveProgress(true);
   }
@@ -1282,7 +1299,7 @@ function onPlayerState(ev) {
 }
 function bindMedia() {
   const m = media();
-  m.addEventListener('play', () => { clearInterval(tick); tick = setInterval(() => saveProgress(false), 10000); });
+  m.addEventListener('play', () => { catchUp(); clearInterval(tick); tick = setInterval(() => saveProgress(false), 5000); });
   m.addEventListener('pause', () => { clearInterval(tick); saveProgress(true); });
   m.addEventListener('ended', () => { clearInterval(tick); if (current) { setWatched(current.id, true); updatePlayerButtons(); render(); } });
   m.addEventListener('error', () => { if (mode === 'rss' && m.getAttribute('src')) toast('This episode\'s file would not play. Try "Source ↗".', 5000); });
@@ -1293,25 +1310,72 @@ function cycleSpeed() {
   else { try { player && player.setPlaybackRate && player.setPlaybackRate(rate); } catch {} }
   updatePlayerButtons();
 }
-// push=false while playing (saves locally every 10s); push=true on pause/close sends it to other devices.
-function saveProgress(push = true) {
-  if (!current) return;
-  let t = 0, d = 0;
+// Says when the player's position may be saved. A player that only sits there paused never saves, and a jump counts once
+// you've played 30 s from there, so an accidental skip doesn't become your spot. (Same rules as the Android app's SpotWatch.)
+const spotWatch = {
+  id: '', last: -1, at: 0, settled: true, played: 0,
+  movedTo(id, pos) { Object.assign(this, { id, last: pos, at: Date.now(), settled: true, played: 0 }); },
+  sample(id, pos) {
+    if (pos < 1) return false; // still loading
+    if (id !== this.id || this.last < 0) { this.movedTo(id, pos); return false; }
+    const moved = pos - this.last, could = Math.min(Date.now() - this.at, 20e3) / 1000 * 3 + 3;
+    this.last = pos; this.at = Date.now();
+    if (!moved) return false;
+    if (moved < 0 || moved > could) { this.settled = false; this.played = 0; return false; }
+    this.played += moved;
+    if (this.played >= 30) this.settled = true;
+    return this.settled;
+  },
+};
+// The spot as it was when this player last saved or loaded. If it has changed since, another device got further (or started over).
+let knownSpot = { t: 0, r: 0 };
+function noteSpot() { const p = (current && st.progress[current.id]) || { t: 0, r: 0 }; knownSpot = { t: p.t, r: spotReset(p) }; }
+function playerPos() {
+  if (!current) return null;
   if (mode === 'rss') {
-    const m = media(); if (m.dataset.id !== current.id) return;
-    t = m.currentTime || 0; d = isFinite(m.duration) ? m.duration : (current.dur || 0);
-  } else {
-    if (!player || typeof player.getCurrentTime !== 'function') return;
-    try {
-      if (player.getVideoData && player.getVideoData().video_id !== current.id) return;
-      t = player.getCurrentTime() || 0; d = player.getDuration() || current.dur || 0;
-    } catch { return; }
+    const m = media(); if (m.dataset.id !== current.id) return null;
+    return { t: m.currentTime || 0, d: isFinite(m.duration) ? m.duration : (current.dur || 0) };
   }
-  if (t < 5) return;
-  st.progress[current.id] = { t, d, at: Date.now() };
-  if (d && (t / d > 0.95 || d - t < 30) && !st.watched[current.id]) { st.watched[current.id] = Date.now(); delete st.unwatched[current.id]; }
-  if (push) saveState(); else { store.set('state', st); cloudPending = true; }
+  if (!player || typeof player.getCurrentTime !== 'function') return null;
+  try {
+    if (player.getVideoData && player.getVideoData().video_id !== current.id) return null;
+    return { t: player.getCurrentTime() || 0, d: player.getDuration() || current.dur || 0 };
+  } catch { return null; }
 }
+function seekPlayer(t) {
+  spotWatch.movedTo(current.id, t);
+  if (mode === 'rss') media().currentTime = t; else { try { player.seekTo(t, true); } catch {} }
+}
+// A player that was paused here while you played on somewhere else goes to your furthest spot before it continues.
+function catchUp() {
+  const p = current && st.progress[current.id]; if (!p) return;
+  const r = spotReset(p), moved = r > knownSpot.r || p.t > knownSpot.t + 5;
+  noteSpot();
+  if (!moved) return;
+  const t = startPos(current); seekPlayer(t);
+  if (t) toast(`Resuming at ${fmtDur(t)}`, 2500);
+}
+// push=false while playing (saves locally every 5s); push=true on pause/close sends it to other devices.
+function saveProgress(push = true) {
+  const pos = playerPos(); if (!pos) return;
+  const { t, d } = pos, id = current.id;
+  if (spotWatch.sample(id, t) && t >= 5) {
+    const now = Date.now();
+    if (d && (t / d > 0.95 || d - t < 30)) {
+      st.watched[id] = now; delete st.unwatched[id];
+      startOver(id); st.progress[id].d = d;
+    } else {
+      const old = st.progress[id];
+      // playing a finished one again: a new run, with its own furthest spot
+      const again = st.watched[id] && !(old && spotReset(old) >= st.watched[id]);
+      st.progress[id] = again ? { t, d, at: now, r: now } : furthest(old, { t, d, at: now });
+    }
+    noteSpot(); unsentSpot = true;
+    if (!push) { store.set('state', st); cloudPending = true; }
+  }
+  if (push && unsentSpot) { unsentSpot = false; saveState(); }
+}
+let unsentSpot = false;
 function closePlayer(fromBack) {
   if (!fromBack) popLayer('player');
   setTimeout(() => { if (updatePending) applyUpdate(); }, 500);
@@ -2094,6 +2158,7 @@ function bind() {
 
   $('#nowSave').addEventListener('click', () => { if (!current) return; if (!lib.episodes[current.id] && !st.saved[current.id]) lib.episodes[current.id] = { ...current, dur: current.dur || null }; toggleSaved(current.id); saveLib(); updatePlayerButtons(); render(); });
   $('#nowWatched').addEventListener('click', () => { if (!current) return; setWatched(current.id, !st.watched[current.id]); updatePlayerButtons(); render(); });
+  $('#nowRestart').addEventListener('click', () => { if (!current) return; startOver(current.id); noteSpot(); seekPlayer(0); saveState(); render(); });
   $('#closePlayer').addEventListener('click', () => closePlayer());
   $('#webClose').addEventListener('click', () => closeWeb());
   $('#followYes').addEventListener('click', acceptFollow);
